@@ -19,7 +19,7 @@ __pycache__
 .venv
 
 tests/data
-data
+/data
 test_zarr/*
 test_zarr
 

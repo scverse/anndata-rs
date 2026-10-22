@@ -1,6 +1,6 @@
 use crate::{
     ElemCollectionOp,
-    backend::{AttributeOp, Backend, GroupOp},
+    backend::{AttributeOp, Backend, DataContainer, GroupOp},
     container::base::*,
     data::*,
 };
@@ -254,11 +254,26 @@ impl DimLock<'_> {
     }
 }
 
+pub enum IndexedAxis {
+    Obs,
+    Var,
+}
+
+impl IndexedAxis {
+    fn as_str(&self) -> &'static str {
+        match self {
+            IndexedAxis::Obs => "obs",
+            IndexedAxis::Var => "var",
+        }
+    }
+}
+
 pub struct InnerAxisArrays<B: Backend> {
     axis: Axis,
     container: B::Group,
     dim1: Option<Dim>, // If dim1 is None, mutating AxisArrays is not allowed.
     dim2: Option<Dim>, // If dim2 is None, mutating RowColumn AxisArrays is not allowed.
+    indexed_axis: Option<IndexedAxis>, // Root dataframe ("obs"/"var") holding the names of the first axis, if needed (obsm/varm, but not obsp/varp)
     data: HashMap<String, ArrayElem<B>>,
 }
 
@@ -319,10 +334,35 @@ impl<B: Backend> InnerAxisArrays<B> {
         self.dim2.as_ref().expect("Dim2 is not set!")
     }
 
+    /// Names along the first axis, i.e. the index dataframes stored here must have.
+    fn axis_names(&self) -> Result<Option<DataFrameIndex>> {
+        let Some(indexed_axis) = &self.indexed_axis else {
+            return Ok(None);
+        };
+        let store = self.container.store()?;
+        let obs_or_var = indexed_axis.as_str();
+        if !store.exists(obs_or_var)? {
+            return Ok(None);
+        }
+        let index = DataFrameIndex::read(&DataContainer::<B>::open(&store, obs_or_var)?)?;
+        Ok((!index.is_empty()).then_some(index))
+    }
+
+    /// Re-index the dataframes stored here with the current axis names.
+    pub(crate) fn update_index(&mut self) -> Result<()> {
+        if let Some(index) = self.axis_names()? {
+            self.data
+                .values()
+                .try_for_each(|x| x.inner().set_index(&index))?;
+        }
+        Ok(())
+    }
+
     pub fn add_data<D: Into<ArrayData>>(&mut self, key: &str, data: D) -> Result<()> {
         // Check if the data is compatible with the current size
         let data = data.into();
         let shape = data.shape();
+        let is_df = matches!(data, ArrayData::DataFrame(_));
         match self.axis {
             Axis::Row => {
                 self.dim1().try_set(shape[0])?;
@@ -347,6 +387,12 @@ impl<B: Backend> InnerAxisArrays<B> {
                 self.insert(key.to_string(), elem);
             }
             Some(elem) => elem.inner().save(data)?,
+        }
+
+        // A polars dataframe carries no index, so stamp the axis names onto the
+        // one that was just written.
+        if is_df && let Some(index) = self.axis_names()? {
+            self.data[key].inner().set_index(&index)?;
         }
         Ok(())
     }
@@ -450,7 +496,7 @@ impl<B: Backend> InnerAxisArrays<B> {
                 }
             }
         }
-        Ok(())
+        self.update_index()
     }
 }
 
@@ -497,6 +543,7 @@ impl<B: Backend> AxisArrays<B> {
         axis: Axis,
         dim1: Option<&Dim>,
         dim2: Option<&Dim>,
+        indexed_axis: Option<IndexedAxis>,
     ) -> Result<Self> {
         use rayon::prelude::*;
         let keys = group.list()?;
@@ -547,6 +594,7 @@ impl<B: Backend> AxisArrays<B> {
             container: group,
             dim1: dim1.cloned(),
             dim2: dim2.cloned(),
+            indexed_axis,
             axis,
             data,
         };
