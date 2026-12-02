@@ -23,6 +23,7 @@ rust-hdf5 = { path = "../../../Rust/rust-hdf5", default-features = false, featur
 
 [dev-dependencies]
 anndata-hdf5 = { path = "../anndata-hdf5" }
+anndata-zarr = { path = "../anndata-zarr" }
 nalgebra-sparse = "0.11"
 rayon = "1.10"
 tempfile = "3.2"

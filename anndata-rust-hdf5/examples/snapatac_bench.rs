@@ -1,4 +1,5 @@
-//! SnapATAC2-shaped benchmark: libhdf5 (`anndata-hdf5`) vs. pure Rust (`anndata-rust-hdf5`).
+//! SnapATAC2-shaped benchmark: libhdf5 (`anndata-hdf5`) vs. pure Rust (`anndata-rust-hdf5`)
+//! vs. Zarr (`anndata-zarr`).
 //!
 //! Per-sample cell × genome-bin count matrices (CSR, u32, blosc-zstd), as SnapATAC2's
 //! `add_tile_matrix` writes them, then the passes its feature selection and spectral
@@ -13,12 +14,16 @@
 //! cargo run --release -p anndata-rust-hdf5 --example snapatac_bench
 //! ```
 //! Sizes via env: `N_FILES`, `N_CELLS` (per file), `N_BINS`, `NNZ` (per cell), `BENCH_DIR`, `REPS`.
+//!
+//! Zarr compresses with plain zstd 7 in shards whatever `WriteConfig` says, the HDF5 backends
+//! with blosc-zstd 5 + byte shuffle, so sizes and decode costs differ by codec too.
 
 use anndata::{
     AnnData, AnnDataOp, AnnDataSet, ArrayData, ArrayElemOp, Backend, data::SelectInfoElem,
 };
 use anndata_hdf5::H5;
 use anndata_rust_hdf5::RustH5;
+use anndata_zarr::Zarr;
 use anyhow::Result;
 use nalgebra_sparse::CsrMatrix;
 use rayon::prelude::*;
@@ -176,6 +181,16 @@ fn read<B: Backend>(
     Ok((counts, sel_sum))
 }
 
+/// Bytes on disk of a file or (Zarr) directory tree.
+fn disk_size(p: &Path) -> u64 {
+    if p.is_dir() {
+        let entries = std::fs::read_dir(p).unwrap();
+        entries.map(|e| disk_size(&e.unwrap().path())).sum()
+    } else {
+        p.metadata().unwrap().len()
+    }
+}
+
 fn main() -> Result<()> {
     let p = Params {
         n_files: env("N_FILES", 8),
@@ -205,18 +220,25 @@ fn main() -> Result<()> {
     idx.dedup();
     let cells = SelectInfoElem::Index(idx);
 
-    let files_for = |tag: &str| -> Vec<PathBuf> {
+    let files_for = |tag: &str, ext: &str| -> Vec<PathBuf> {
         (0..p.n_files)
-            .map(|i| dir.join(format!("{tag}-{i}.h5ad")))
+            .map(|i| dir.join(format!("{tag}-{i}.{ext}")))
             .collect()
     };
-    let (h5_files, rs_files) = (files_for("hdf5"), files_for("rust-hdf5"));
-    let size = |fs: &[PathBuf]| fs.iter().map(|f| f.metadata().unwrap().len()).sum::<u64>() >> 20;
+    let h5_files = files_for("hdf5", "h5ad");
+    let rs_files = files_for("rust-hdf5", "h5ad");
+    let zarr_files = files_for("zarr", "zarr");
+    let size = |fs: &[PathBuf]| fs.iter().map(|f| disk_size(f)).sum::<u64>() >> 20;
 
     let (t, ()) = time(|| write::<H5>(&p, &h5_files))?;
     println!("write with hdf5       {t:>8.3?}  ({} MiB)", size(&h5_files));
     let (t, ()) = time(|| write::<RustH5>(&p, &rs_files))?;
     println!("write with rust-hdf5  {t:>8.3?}  ({} MiB)", size(&rs_files));
+    let (t, ()) = time(|| write::<Zarr>(&p, &zarr_files))?;
+    println!(
+        "write with zarr       {t:>8.3?}  ({} MiB)",
+        size(&zarr_files)
+    );
 
     println!("files written by hdf5:");
     let reference = read::<H5>(&p, &dir, &h5_files, &cells)?;
@@ -224,6 +246,8 @@ fn main() -> Result<()> {
     println!("files written by rust-hdf5:");
     assert_eq!(read::<H5>(&p, &dir, &rs_files, &cells)?, reference);
     assert_eq!(read::<RustH5>(&p, &dir, &rs_files, &cells)?, reference);
+    println!("files written by zarr:");
+    assert_eq!(read::<Zarr>(&p, &dir, &zarr_files, &cells)?, reference);
     println!("all results agree");
     Ok(())
 }
