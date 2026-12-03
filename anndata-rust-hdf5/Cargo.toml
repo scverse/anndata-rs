@@ -10,9 +10,8 @@ publish = false
 anndata = { version = "0.8.2", path = "../anndata" }
 anyhow = "1.0"
 ndarray = "0.17"
-# shortcut: local checkout of physwkim/rust-hdf5 PR #39 (`feat/parallel-read`) plus
-# `H5Attribute::{shape, read_strings}`; switch to a git/crates.io dep once upstream has both.
-rust-hdf5 = { path = "../../../Rust/rust-hdf5", default-features = false, features = [
+# TODO switch to crates.io dep once upstream is released.
+rust-hdf5 = { git = "https://github.com/physwkim/rust-hdf5.git", branch = "fix/parallel-read", default-features = false, features = [
     "deflate",
     "simd",
     "blosc",

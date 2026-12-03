@@ -8,9 +8,10 @@ use anndata::{
     data::{DynArray, DynCowArray, SelectInfoElem, SelectInfoElemBounds, Shape},
 };
 use anyhow::{Context, Result, bail, ensure};
-use ndarray::{Array, ArrayD, CowArray, Dimension, IxDyn, Slice};
+use ndarray::{Array, ArrayD, CowArray, Dimension, IxDyn};
 use rust_hdf5::{
-    DatatypeMessage, Filter, FilterPipeline, H5Attribute, H5Type, HBool, types::VarLenUnicode,
+    BloscCompressor, BloscShuffle, DatatypeMessage, FilterPipeline, H5Attribute, H5Type, HBool,
+    types::VarLenUnicode,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
@@ -39,7 +40,7 @@ pub struct H5Group {
 pub struct H5Dataset {
     file: H5File,
     path: String,
-    /// Behind a lock only because N-D string datasets get replaced on write.
+    /// Behind a lock only because N-D string datasets get replaced on reshape.
     ds: RwLock<rust_hdf5::H5Dataset>,
 }
 
@@ -115,17 +116,19 @@ fn default_chunks(shape: &[usize]) -> Vec<usize> {
     }
 }
 
-/// blosc-zstd with byte shuffle, the filter `anndata-hdf5` writes. libhdf5's
-/// blosc plugin fills slots 0-3 itself; rust-hdf5 needs them spelled out.
-fn blosc_zstd(level: u8, typesize: usize, chunks: &[usize]) -> FilterPipeline {
-    let chunk_bytes = (chunks.iter().product::<usize>() * typesize) as u32;
-    FilterPipeline {
-        filters: vec![Filter {
-            id: 32001,
-            flags: 0,
-            cd_values: vec![2, 2, typesize as u32, chunk_bytes, level.into(), 1, 5],
-        }],
-    }
+/// Lossless: `usize` is at most 64 bits wide.
+fn u64s(x: &[usize]) -> Vec<u64> {
+    x.iter().map(|&x| x as u64).collect()
+}
+
+fn usizes(x: Vec<u64>) -> Result<Vec<usize>> {
+    Ok(x.into_iter()
+        .map(usize::try_from)
+        .collect::<Result<_, _>>()?)
+}
+
+fn shape_of(ds: &rust_hdf5::H5Dataset) -> Result<Vec<usize>> {
+    usizes(ds.shape()?)
 }
 
 impl H5Group {
@@ -139,32 +142,38 @@ impl H5Group {
         shape: &Shape,
         config: WriteConfig,
     ) -> Result<H5Dataset> {
-        let shape = shape.as_ref();
-        let chunks = config
-            .block_size
-            .filter(|b| b.as_ref().iter().all(|&x| x > 0))
-            .map(|b| b.as_ref().to_vec())
-            .unwrap_or_else(|| default_chunks(shape));
+        let chunks = u64s(
+            &config
+                .block_size
+                .filter(|b| b.as_ref().iter().all(|&x| x > 0))
+                .map(|b| b.as_ref().to_vec())
+                .unwrap_or_else(|| default_chunks(shape.as_ref())),
+        );
+        let shape = &u64s(shape.as_ref());
 
         fn create<E: H5Type>(
             g: &rust_hdf5::H5Group,
             name: &str,
-            shape: &[usize],
-            chunks: &[usize],
+            shape: &[u64],
+            chunks: &[u64],
             compression: Option<Compression>,
-        ) -> rust_hdf5::Result<rust_hdf5::H5Dataset> {
+        ) -> Result<rust_hdf5::H5Dataset> {
             let b = g.new_dataset::<E>().shape(shape);
             if shape.is_empty() {
-                return b.scalar().create(name);
+                return Ok(b.scalar().create(name)?);
             }
             let b = b.chunk(chunks).resizable();
-            match compression {
-                None => b.create(name),
-                Some(Compression::Gzip(l)) => b.deflate(l.into()).create(name),
+            Ok(match compression {
+                None => b.create(name)?,
+                Some(Compression::Gzip(l)) => b.deflate(l.into()).create(name)?,
+                // blosc-zstd with byte shuffle, the filter `anndata-hdf5` writes.
                 Some(Compression::Zst(l)) => b
-                    .filter_pipeline(blosc_zstd(l, E::element_size(), chunks))
-                    .create(name),
-            }
+                    .filter_pipeline(
+                        FilterPipeline::blosc(BloscCompressor::Zstd, l.into(), BloscShuffle::Byte)
+                            .with_context(|| format!("blosc level {l} is not in 0..=9"))?,
+                    )
+                    .create(name)?,
+            })
         }
 
         let g = &self.group;
@@ -182,8 +191,8 @@ impl H5Group {
             ScalarType::F64 => create::<f64>(g, name, shape, &chunks, c)?,
             ScalarType::Bool => create::<HBool>(g, name, shape, &chunks, c)?,
             ScalarType::String if shape.len() != 1 => {
-                // Rewritten whole on every write, see `H5Dataset::rewrite_strings`.
-                let empty = vec![""; shape.iter().product()];
+                // Not resizable: rewritten whole on reshape, see `H5Dataset::rewrite_strings`.
+                let empty = vec![""; usize::try_from(shape.iter().product::<u64>())?];
                 g.write_vlen_strings_nd(name, &empty, shape)?
             }
             ScalarType::String => {
@@ -253,17 +262,11 @@ impl GroupOp<RustH5> for H5Group {
     }
 
     fn delete(&self, name: &str) -> Result<()> {
-        // rust-hdf5's `delete_dataset` misses root datasets given as "/name".
-        let path = child_path(self.name(), name)
-            .trim_start_matches('/')
-            .to_string();
-        let file = &self.file.0.file;
-        match file.delete_dataset(&path) {
-            Ok(()) => Ok(()),
-            Err(e) => file
-                .delete_group(&path)
-                .with_context(|| format!("deleting '{path}' as dataset failed: {e}")),
-        }
+        Ok(self
+            .file
+            .0
+            .file
+            .delete_link(&child_path(self.name(), name))?)
     }
 
     fn exists(&self, name: &str) -> Result<bool> {
@@ -289,11 +292,11 @@ impl GroupOp<RustH5> for H5Group {
             let DynCowArray::String(arr) = D::into_dyn_arr(arr.into_dyn()) else {
                 unreachable!()
             };
-            // Strings are written whole: rust-hdf5 cannot patch N-D string datasets.
+            // Strings in one call: cheaper than creating empty and patching.
             let arr = arr.as_standard_layout();
             let strs: Vec<&str> = arr.iter().map(String::as_str).collect();
             let ds = if arr.ndim() == 1 && !strs.is_empty() && compression.is_some() {
-                let chunk = strs.len().min(16384);
+                let chunk = strs.len().min(16384) as u64;
                 self.group.write_vlen_strings_compressed(
                     name,
                     &strs,
@@ -301,7 +304,8 @@ impl GroupOp<RustH5> for H5Group {
                     FilterPipeline::deflate(3),
                 )?
             } else {
-                self.group.write_vlen_strings_nd(name, &strs, arr.shape())?
+                self.group
+                    .write_vlen_strings_nd(name, &strs, &u64s(arr.shape()))?
             };
             return self.wrap_dataset(name, ds);
         }
@@ -411,11 +415,29 @@ fn select_in_memory<T: Clone>(
     })
 }
 
+/// Read the bounding box of `b` with `read_slice(starts, counts)`, then pick.
+fn read_bbox<T: Clone>(
+    b: &[SelectInfoElemBounds],
+    read_slice: impl FnOnce(&[u64], &[u64]) -> rust_hdf5::Result<Vec<T>>,
+) -> Result<ArrayD<T>> {
+    let (lo, count): (Vec<usize>, Vec<usize>) = b
+        .iter()
+        .map(|x| {
+            let (min, max) = x
+                .iter()
+                .fold((usize::MAX, 0), |(a, z), i| (a.min(i), z.max(i)));
+            (min, max - min + 1)
+        })
+        .unzip();
+    let boxed = ArrayD::from_shape_vec(count.clone(), read_slice(&u64s(&lo), &u64s(&count))?)?;
+    Ok(select_in_memory(&boxed, b, &lo))
+}
+
 fn read_typed<T: H5Type + Clone>(
     ds: &rust_hdf5::H5Dataset,
     selection: &[impl AsRef<SelectInfoElem>],
 ) -> Result<ArrayD<T>> {
-    let shape = ds.shape();
+    let shape = shape_of(ds)?;
     if shape.is_empty() {
         return Ok(ArrayD::from_shape_vec(IxDyn(&[]), ds.read_raw::<T>()?)?);
     }
@@ -429,26 +451,34 @@ fn read_typed<T: H5Type + Clone>(
         return Ok(ArrayD::from_shape_vec(out_shape, ds.read_raw::<T>()?)?);
     }
     if let Some((starts, steps)) = as_hyperslab(&b) {
+        let (starts, counts) = (u64s(&starts), u64s(&out_shape));
         let data = if steps.iter().all(|&s| s == 1) {
-            ds.read_slice::<T>(&starts, &out_shape)?
+            ds.read_slice::<T>(&starts, &counts)?
         } else {
             let block = vec![1; steps.len()];
-            ds.read_hyperslab::<T>(&starts, &steps, &out_shape, &block)?
+            ds.read_hyperslab::<T>(&starts, &u64s(&steps), &counts, &block)?
         };
         return Ok(ArrayD::from_shape_vec(out_shape, data)?);
     }
-    // Indices or reversed slices: read the bounding box, then pick.
-    let (lo, count): (Vec<usize>, Vec<usize>) = b
-        .iter()
-        .map(|x| {
-            let (min, max) = x
-                .iter()
-                .fold((usize::MAX, 0), |(a, z), i| (a.min(i), z.max(i)));
-            (min, max - min + 1)
-        })
-        .unzip();
-    let boxed = ArrayD::from_shape_vec(count.clone(), ds.read_slice::<T>(&lo, &count)?)?;
-    Ok(select_in_memory(&boxed, &b, &lo))
+    // Indices or reversed slices.
+    read_bbox(&b, |lo, count| ds.read_slice::<T>(lo, count))
+}
+
+fn read_strings(
+    ds: &rust_hdf5::H5Dataset,
+    selection: &[impl AsRef<SelectInfoElem>],
+) -> Result<ArrayD<String>> {
+    let shape = shape_of(ds)?;
+    if shape.is_empty() {
+        return Ok(ArrayD::from_shape_vec(IxDyn(&[]), ds.read_strings()?)?);
+    }
+    let full = SelectInfoElem::full();
+    let b = bounds(selection, &full, &shape);
+    let out_shape: Vec<usize> = b.iter().map(|x| x.len()).collect();
+    if out_shape.contains(&0) {
+        return Ok(ArrayD::from_shape_vec(out_shape, Vec::new())?);
+    }
+    read_bbox(&b, |lo, count| ds.read_strings_slice(lo, count))
 }
 
 /// `(starts, counts)` for a write; only step-1 slices are supported.
@@ -474,7 +504,7 @@ fn write_typed<T: H5Type + Clone>(
 ) -> Result<()> {
     let arr = arr.as_standard_layout();
     let data = arr.as_slice().context("standard layout is contiguous")?;
-    let shape = ds.shape();
+    let shape = shape_of(ds)?;
     if shape.is_empty() {
         return Ok(ds.write_raw(data)?);
     }
@@ -487,18 +517,7 @@ fn write_typed<T: H5Type + Clone>(
     if counts.contains(&0) {
         return Ok(());
     }
-    Ok(ds.write_slice(&starts, &counts, data)?)
-}
-
-fn read_all_strings(ds: &rust_hdf5::H5Dataset) -> Result<ArrayD<String>> {
-    let shape = ds.shape();
-    // rust-hdf5 reads an empty string dataset's unallocated data block past EOF.
-    let strings = if shape.contains(&0) {
-        Vec::new()
-    } else {
-        ds.read_strings()?
-    };
-    Ok(ArrayD::from_shape_vec(shape, strings)?)
+    Ok(ds.write_slice(&u64s(&starts), &u64s(&counts), data)?)
 }
 
 impl H5Dataset {
@@ -506,13 +525,8 @@ impl H5Dataset {
         self.ds.read().unwrap()
     }
 
-    fn read_all_strings(&self) -> Result<ArrayD<String>> {
-        read_all_strings(&self.ds())
-    }
-
-    /// rust-hdf5 can only grow and patch 1-D string datasets, so others are
-    /// replaced whole.
-    /// shortcut: O(size) per write, fine for the rare N-D string array; patch rust-hdf5 if it matters.
+    /// rust-hdf5 can only grow 1-D string datasets, so others are replaced whole.
+    /// shortcut: O(size) per reshape, fine for the rare N-D string array; patch rust-hdf5 if it matters.
     fn rewrite_strings(&self, arr: ArrayD<String>) -> Result<()> {
         let mut ds = self.ds.write().unwrap();
         let file = &self.file.0.file;
@@ -527,7 +541,7 @@ impl H5Dataset {
             p => root.group(p)?,
         };
         let strs: Vec<&str> = arr.iter().map(String::as_str).collect();
-        *ds = group.write_vlen_strings_nd(name, &strs, arr.shape())?;
+        *ds = group.write_vlen_strings_nd(name, &strs, &u64s(arr.shape()))?;
         Ok(())
     }
 }
@@ -558,13 +572,13 @@ impl DatasetOp<RustH5> for H5Dataset {
     }
 
     fn shape(&self) -> Shape {
-        self.ds().shape().into()
+        shape_of(&self.ds()).expect("dataset has a shape").into()
     }
 
     fn reshape(&mut self, shape: &Shape) -> Result<()> {
-        let old = self.ds().shape();
+        let old = shape_of(&self.ds())?;
         if old.len() != 1 && self.dtype()? == ScalarType::String {
-            let all = self.read_all_strings()?;
+            let all = read_strings(&self.ds(), &[] as &[SelectInfoElem])?;
             let new = ArrayD::from_shape_fn(shape.as_ref(), |idx| {
                 let idx = idx.slice();
                 let inside = idx.iter().zip(&old).all(|(i, n)| i < n);
@@ -576,7 +590,7 @@ impl DatasetOp<RustH5> for H5Dataset {
             });
             return self.rewrite_strings(new);
         }
-        Ok(self.ds().set_extent(shape.as_ref())?)
+        Ok(self.ds().set_extent(&u64s(shape.as_ref()))?)
     }
 
     fn read_array_slice<T: BackendData, S, D>(&self, selection: &[S]) -> Result<Array<T, D>>
@@ -597,14 +611,7 @@ impl DatasetOp<RustH5> for H5Dataset {
             ScalarType::F32 => read_typed::<f32>(ds, selection)?.into(),
             ScalarType::F64 => read_typed::<f64>(ds, selection)?.into(),
             ScalarType::Bool => read_typed::<HBool>(ds, selection)?.mapv(bool::from).into(),
-            ScalarType::String => {
-                // No partial string reads in rust-hdf5: read all, then pick.
-                let shape = ds.shape();
-                let all = read_all_strings(ds)?;
-                let full = SelectInfoElem::full();
-                let b = bounds(selection, &full, &shape);
-                select_in_memory(&all, &b, &vec![0; shape.len()]).into()
-            }
+            ScalarType::String => read_strings(ds, selection)?.into(),
         };
         Ok(T::from_dyn_arr(arr)?.into_dimensionality::<D>()?)
     }
@@ -615,8 +622,7 @@ impl DatasetOp<RustH5> for H5Dataset {
         S: AsRef<SelectInfoElem>,
         D: Dimension,
     {
-        let guard = self.ds();
-        let ds = &*guard;
+        let ds = &*self.ds();
         match T::into_dyn_arr(arr.into_dyn()) {
             DynCowArray::U8(x) => write_typed(ds, x, selection),
             DynCowArray::U16(x) => write_typed(ds, x, selection),
@@ -630,21 +636,13 @@ impl DatasetOp<RustH5> for H5Dataset {
             DynCowArray::F64(x) => write_typed(ds, x, selection),
             DynCowArray::Bool(x) => write_typed(ds, x.mapv(HBool::from).into(), selection),
             DynCowArray::String(x) => {
-                let shape = ds.shape();
-                let (starts, counts) = write_region(selection, &shape)?;
+                let (starts, counts) = write_region(selection, &shape_of(ds)?)?;
                 ensure!(counts == x.shape(), "selection does not match array shape");
-                if shape.len() == 1 {
-                    let strs: Vec<&str> = x.iter().map(String::as_str).collect();
-                    return Ok(ds.write_vlen_strings_slice(starts[0], &strs)?);
+                if counts.contains(&0) {
+                    return Ok(());
                 }
-                drop(guard);
-                let mut all = self.read_all_strings()?;
-                all.slice_each_axis_mut(|ax| {
-                    let i = ax.axis.index();
-                    Slice::from(starts[i]..starts[i] + counts[i])
-                })
-                .assign(&x);
-                self.rewrite_strings(all)
+                let strs: Vec<&str> = x.iter().map(String::as_str).collect();
+                Ok(ds.write_vlen_strings_slice_nd(&u64s(&starts), &u64s(&counts), &strs)?)
             }
         }
     }
@@ -659,14 +657,10 @@ impl DatasetOp<RustH5> for H5Dataset {
 trait AttrLoc {
     fn attr(&self, name: &str) -> rust_hdf5::Result<H5Attribute>;
     fn set_string(&self, name: &str, value: &str) -> rust_hdf5::Result<()>;
-    fn set_strings(&self, name: &str, values: &[&str], shape: &[usize]) -> rust_hdf5::Result<()>;
+    fn set_strings(&self, name: &str, values: &[&str], shape: &[u64]) -> rust_hdf5::Result<()>;
     fn set_num<T: H5Type>(&self, name: &str, value: &T) -> rust_hdf5::Result<()>;
-    fn set_nums<T: H5Type>(
-        &self,
-        name: &str,
-        values: &[T],
-        shape: &[usize],
-    ) -> rust_hdf5::Result<()>;
+    fn set_nums<T: H5Type>(&self, name: &str, values: &[T], shape: &[u64])
+    -> rust_hdf5::Result<()>;
 }
 
 impl AttrLoc for rust_hdf5::H5Group {
@@ -676,13 +670,13 @@ impl AttrLoc for rust_hdf5::H5Group {
     fn set_string(&self, name: &str, value: &str) -> rust_hdf5::Result<()> {
         self.set_attr_string(name, value)
     }
-    fn set_strings(&self, name: &str, v: &[&str], shape: &[usize]) -> rust_hdf5::Result<()> {
+    fn set_strings(&self, name: &str, v: &[&str], shape: &[u64]) -> rust_hdf5::Result<()> {
         self.set_attr_string_array_nd(name, v, shape)
     }
     fn set_num<T: H5Type>(&self, name: &str, value: &T) -> rust_hdf5::Result<()> {
         self.set_attr_numeric(name, value)
     }
-    fn set_nums<T: H5Type>(&self, name: &str, v: &[T], shape: &[usize]) -> rust_hdf5::Result<()> {
+    fn set_nums<T: H5Type>(&self, name: &str, v: &[T], shape: &[u64]) -> rust_hdf5::Result<()> {
         self.set_attr_array_numeric_nd(name, v, shape)
     }
 }
@@ -697,7 +691,7 @@ impl AttrLoc for rust_hdf5::H5Dataset {
             .create(name)?
             .write_string(value)
     }
-    fn set_strings(&self, name: &str, v: &[&str], shape: &[usize]) -> rust_hdf5::Result<()> {
+    fn set_strings(&self, name: &str, v: &[&str], shape: &[u64]) -> rust_hdf5::Result<()> {
         self.new_attr::<VarLenUnicode>()
             .shape(shape)
             .create(name)?
@@ -709,7 +703,7 @@ impl AttrLoc for rust_hdf5::H5Dataset {
             .create(name)?
             .write_numeric(value)
     }
-    fn set_nums<T: H5Type>(&self, name: &str, v: &[T], shape: &[usize]) -> rust_hdf5::Result<()> {
+    fn set_nums<T: H5Type>(&self, name: &str, v: &[T], shape: &[u64]) -> rust_hdf5::Result<()> {
         self.new_attr::<T>()
             .shape(shape)
             .create(name)?
@@ -733,11 +727,11 @@ fn write_json_attr(loc: &impl AttrLoc, name: &str, value: &Value) -> Result<()> 
         Value::String(s) => loc.set_string(name, s)?,
         Value::Array(_) => {
             if let Some(a) = json_to_ndarray(value, Value::as_i64)? {
-                loc.set_nums(name, a.as_slice().unwrap(), a.shape())?
+                loc.set_nums(name, a.as_slice().unwrap(), &u64s(a.shape()))?
             } else if let Some(a) = json_to_ndarray(value, Value::as_f64)? {
-                loc.set_nums(name, a.as_slice().unwrap(), a.shape())?
+                loc.set_nums(name, a.as_slice().unwrap(), &u64s(a.shape()))?
             } else if let Some(a) = json_to_ndarray(value, Value::as_str)? {
-                loc.set_strings(name, a.as_slice().unwrap(), a.shape())?
+                loc.set_strings(name, a.as_slice().unwrap(), &u64s(a.shape()))?
             } else {
                 bail!("array attribute '{name}' is not all i64, f64 or string")
             }
@@ -782,7 +776,10 @@ fn read_json_attr(loc: &impl AttrLoc, name: &str) -> Result<Value> {
             .next()
             .context("scalar attribute without value")
     } else {
-        Ok(ndarray_to_json(&ArrayD::from_shape_vec(shape, values)?))
+        Ok(ndarray_to_json(&ArrayD::from_shape_vec(
+            usizes(shape)?,
+            values,
+        )?))
     }
 }
 
@@ -863,7 +860,7 @@ fn ndarray_to_json(arr: &ArrayD<Value>) -> Value {
 mod tests {
     use super::*;
     use anndata::s;
-    use ndarray::{Array1, Array2, Axis, Ix1, Ix2, concatenate};
+    use ndarray::{Array1, Array2, Axis, Ix1, Ix2, Slice, concatenate};
 
     fn tmp() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
