@@ -20,6 +20,7 @@ polars = { version = "0.55.2", features = ["lazy", "ndarray", "dtype-full"] }
 [dev-dependencies]
 anndata-hdf5 = { version = "0.5.6", path = "../anndata-hdf5" }
 anndata-zarr = { version = "0.2.3", path = "../anndata-zarr" }
+anndata-rust-hdf5 = { path = "../anndata-rust-hdf5" }
 tempfile = "3.2"
 proptest = "1"
 bincode = { version = "2", features = ["serde"] }

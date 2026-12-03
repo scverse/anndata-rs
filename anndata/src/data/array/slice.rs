@@ -637,9 +637,7 @@ impl SliceBounds {
     }
 
     pub(crate) fn len(&self) -> usize {
-        (self.end - self.start)
-            .checked_div(self.step.unsigned_abs())
-            .unwrap()
+        (self.end - self.start).div_ceil(self.step.unsigned_abs())
     }
 
     pub(crate) fn index(&self, i: usize) -> usize {
