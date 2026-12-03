@@ -23,9 +23,14 @@ rust-hdf5 = { git = "https://github.com/physwkim/rust-hdf5.git", default-feature
 [dev-dependencies]
 anndata-hdf5 = { path = "../anndata-hdf5" }
 anndata-zarr = { path = "../anndata-zarr" }
+criterion = "0.8"
 nalgebra-sparse = "0.11"
 rayon = "1.10"
 tempfile = "3.2"
+
+[[bench]]
+name = "snapatac_bench"
+harness = false
 
 [lints]
 workspace = true

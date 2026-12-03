@@ -11,9 +11,11 @@
 //! - `par_select`: `par_select` of a random 10% of cells across all samples
 //!
 //! ```sh
-//! cargo run --release -p anndata-rust-hdf5 --example snapatac_bench
+//! cargo bench -p anndata-rust-hdf5 --bench snapatac_bench
 //! ```
-//! Sizes via env: `N_FILES`, `N_CELLS` (per file), `N_BINS`, `NNZ` (per cell), `BENCH_DIR`, `REPS`.
+//! Sizes via env: `N_FILES`, `N_CELLS` (per file), `N_BINS`, `NNZ` (per cell), `BENCH_DIR`.
+//! Filter as usual, e.g. `cargo bench … -- 'with rust-hdf5'`.
+//! Before timing reads, every reader/writer pair is checked to give the same results.
 //!
 //! Zarr compresses with plain zstd 7 in shards whatever `WriteConfig` says, the HDF5 backends
 //! with blosc-zstd 5 + byte shuffle, so sizes and decode costs differ by codec too.
@@ -25,17 +27,16 @@ use anndata_hdf5::H5;
 use anndata_rust_hdf5::RustH5;
 use anndata_zarr::Zarr;
 use anyhow::Result;
+use criterion::{Criterion, criterion_group, criterion_main};
 use nalgebra_sparse::CsrMatrix;
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 struct Params {
     n_files: usize,
     n_cells: usize,
     n_bins: usize,
     nnz: usize,
-    reps: usize,
 }
 
 fn env(name: &str, default: usize) -> usize {
@@ -75,26 +76,6 @@ fn add_counts(acc: &mut [u64], m: &CsrMatrix<u32>) {
     for (&j, &v) in m.col_indices().iter().zip(m.values()) {
         acc[j] += u64::from(v);
     }
-}
-
-fn time<T>(f: impl FnOnce() -> Result<T>) -> Result<(Duration, T)> {
-    let t = Instant::now();
-    let out = f()?;
-    Ok((t.elapsed(), out))
-}
-
-/// Fastest of `reps` runs; the results must agree.
-fn best<T: PartialEq + std::fmt::Debug>(
-    reps: usize,
-    mut f: impl FnMut() -> Result<T>,
-) -> Result<(Duration, T)> {
-    let (mut best, first) = time(&mut f)?;
-    for _ in 1..reps {
-        let (t, out) = time(&mut f)?;
-        assert_eq!(out, first, "runs disagree");
-        best = best.min(t);
-    }
-    Ok((best, first))
 }
 
 fn write<B: Backend>(p: &Params, files: &[PathBuf]) -> Result<()> {
@@ -145,40 +126,44 @@ fn par_select<B: Backend>(set: &AnnDataSet<B>, cells: &SelectInfoElem) -> Result
     Ok(m.values().iter().map(|&v| u64::from(v)).sum())
 }
 
-/// Read workloads with backend `B` on `files`.
+/// Read workloads with backend `B` on `files` written by `writer`, after checking their
+/// results against `reference` (or making them the reference).
 fn read<B: Backend>(
+    c: &mut Criterion,
     p: &Params,
     dir: &Path,
-    files: &[PathBuf],
+    (writer, files): (&str, &[PathBuf]),
     cells: &SelectInfoElem,
-) -> Result<(Vec<u64>, u64)> {
-    let open = || -> Result<_> {
-        let members = files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| Ok((format!("s{i}"), AnnData::<B>::open(B::open(f)?)?)))
-            .collect::<Result<Vec<_>>>()?;
-        AnnDataSet::<B>::new(
-            members,
-            dir.join(format!("set-{}.h5ads", B::NAME)),
-            "sample",
-            true,
-        )
-    };
-    let set = open()?;
-    let (t_seq, counts) = best(p.reps, || seq(&set, p.n_bins))?;
-    let (t_par, counts_par) = best(p.reps, || par_files::<B>(files, p.n_bins))?;
-    assert_eq!(counts, counts_par);
-    let (t_sel, sel_sum) = best(p.reps, || par_select(&set, cells))?;
-    set.close()?;
-    println!(
-        "  read with {:9}  seq {:>8.3?}  par_files {:>8.3?}  par_select {:>8.3?}",
-        B::NAME,
-        t_seq,
-        t_par,
-        t_sel
-    );
-    Ok((counts, sel_sum))
+    reference: &mut Option<(Vec<u64>, u64)>,
+) -> Result<()> {
+    let members = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| Ok((format!("s{i}"), AnnData::<B>::open(B::open(f)?)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let set = AnnDataSet::<B>::new(
+        members,
+        dir.join(format!("set-{}.h5ads", B::NAME)),
+        "sample",
+        true,
+    )?;
+
+    let counts = seq(&set, p.n_bins)?;
+    assert_eq!(counts, par_files::<B>(files, p.n_bins)?);
+    let result = (counts, par_select(&set, cells)?);
+    assert_eq!(reference.get_or_insert_with(|| result.clone()), &result);
+
+    let mut g = c.benchmark_group(format!("read {writer} files with {}", B::NAME));
+    g.sample_size(10);
+    g.bench_function("seq", |b| b.iter(|| seq(&set, p.n_bins).unwrap()));
+    g.bench_function("par_files", |b| {
+        b.iter(|| par_files::<B>(files, p.n_bins).unwrap())
+    });
+    g.bench_function("par_select", |b| {
+        b.iter(|| par_select(&set, cells).unwrap())
+    });
+    g.finish();
+    set.close()
 }
 
 /// Bytes on disk of a file or (Zarr) directory tree.
@@ -191,24 +176,26 @@ fn disk_size(p: &Path) -> u64 {
     }
 }
 
-fn main() -> Result<()> {
+fn bench(c: &mut Criterion) {
+    run(c).unwrap();
+}
+
+fn run(c: &mut Criterion) -> Result<()> {
     let p = Params {
         n_files: env("N_FILES", 8),
         n_cells: env("N_CELLS", 10_000),
         n_bins: env("N_BINS", 500_000),
         nnz: env("NNZ", 1_000),
-        reps: env("REPS", 3),
     };
     let tmp = tempfile::tempdir()?;
     let dir = std::env::var("BENCH_DIR").map_or_else(|_| tmp.path().to_path_buf(), PathBuf::from);
     println!(
-        "{} files × {} cells × {} bins, ~{} nnz/cell, {} rayon threads, best of {}",
+        "{} files × {} cells × {} bins, ~{} nnz/cell, {} rayon threads",
         p.n_files,
         p.n_cells,
         p.n_bins,
         p.nnz,
         rayon::current_num_threads(),
-        p.reps
     );
 
     let mut rng = Rng(42);
@@ -230,24 +217,37 @@ fn main() -> Result<()> {
     let zarr_files = files_for("zarr", "zarr");
     let size = |fs: &[PathBuf]| fs.iter().map(|f| disk_size(f)).sum::<u64>() >> 20;
 
-    let (t, ()) = time(|| write::<H5>(&p, &h5_files))?;
-    println!("write with hdf5       {t:>8.3?}  ({} MiB)", size(&h5_files));
-    let (t, ()) = time(|| write::<RustH5>(&p, &rs_files))?;
-    println!("write with rust-hdf5  {t:>8.3?}  ({} MiB)", size(&rs_files));
-    let (t, ()) = time(|| write::<Zarr>(&p, &zarr_files))?;
+    // Write once up front, so filtering out `write` still leaves files to read.
+    write::<H5>(&p, &h5_files)?;
+    write::<RustH5>(&p, &rs_files)?;
+    write::<Zarr>(&p, &zarr_files)?;
+    let mut g = c.benchmark_group("write");
+    g.sample_size(10);
+    g.bench_function("hdf5", |b| b.iter(|| write::<H5>(&p, &h5_files).unwrap()));
+    g.bench_function("rust-hdf5", |b| {
+        b.iter(|| write::<RustH5>(&p, &rs_files).unwrap())
+    });
+    g.bench_function("zarr", |b| {
+        b.iter(|| write::<Zarr>(&p, &zarr_files).unwrap())
+    });
+    g.finish();
     println!(
-        "write with zarr       {t:>8.3?}  ({} MiB)",
+        "on disk: hdf5 {} MiB, rust-hdf5 {} MiB, zarr {} MiB",
+        size(&h5_files),
+        size(&rs_files),
         size(&zarr_files)
     );
 
-    println!("files written by hdf5:");
-    let reference = read::<H5>(&p, &dir, &h5_files, &cells)?;
-    assert_eq!(read::<RustH5>(&p, &dir, &h5_files, &cells)?, reference);
-    println!("files written by rust-hdf5:");
-    assert_eq!(read::<H5>(&p, &dir, &rs_files, &cells)?, reference);
-    assert_eq!(read::<RustH5>(&p, &dir, &rs_files, &cells)?, reference);
-    println!("files written by zarr:");
-    assert_eq!(read::<Zarr>(&p, &dir, &zarr_files, &cells)?, reference);
-    println!("all results agree");
+    let mut reference = None;
+    let h5 = ("hdf5", &h5_files[..]);
+    let rs = ("rust-hdf5", &rs_files[..]);
+    read::<H5>(c, &p, &dir, h5, &cells, &mut reference)?;
+    read::<RustH5>(c, &p, &dir, h5, &cells, &mut reference)?;
+    read::<H5>(c, &p, &dir, rs, &cells, &mut reference)?;
+    read::<RustH5>(c, &p, &dir, rs, &cells, &mut reference)?;
+    read::<Zarr>(c, &p, &dir, ("zarr", &zarr_files), &cells, &mut reference)?;
     Ok(())
 }
+
+criterion_group!(benches, bench);
+criterion_main!(benches);
