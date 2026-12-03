@@ -39,7 +39,6 @@ pub struct H5Group {
 
 pub struct H5Dataset {
     file: H5File,
-    path: String,
     /// Behind a lock only because N-D string datasets get replaced on reshape.
     ds: RwLock<rust_hdf5::H5Dataset>,
 }
@@ -96,9 +95,9 @@ impl StoreOp<RustH5> for H5File {
 // Groups
 //-----------------------------------------------------------------------------
 
+/// `H5Group` opens datasets only in write mode, so reads go through `H5File` and need the full path.
 fn child_path(parent: &str, name: &str) -> String {
     if name.starts_with('/') {
-        // `DataContainer::delete` passes absolute paths to the store.
         name.to_string()
     } else if parent == "/" {
         format!("/{name}")
@@ -204,15 +203,14 @@ impl H5Group {
                 ds
             }
         };
-        self.wrap_dataset(name, ds)
+        Ok(self.wrap_dataset(ds))
     }
 
-    fn wrap_dataset(&self, name: &str, ds: rust_hdf5::H5Dataset) -> Result<H5Dataset> {
-        Ok(H5Dataset {
+    fn wrap_dataset(&self, ds: rust_hdf5::H5Dataset) -> H5Dataset {
+        H5Dataset {
             file: self.file.clone(),
-            path: child_path(self.name(), name),
             ds: RwLock::new(ds),
-        })
+        }
     }
 }
 
@@ -229,16 +227,10 @@ impl GroupOp<RustH5> for H5Group {
     }
 
     fn open_group(&self, name: &str) -> Result<H5Group> {
-        // Resolve from the root: anndata passes absolute paths, including "/" itself.
-        let path = child_path(self.name(), name);
-        let root = self.file.0.file.root_group();
-        let group = match path.trim_matches('/') {
-            "" => root,
-            rel => root.group(rel)?,
-        };
+        // anndata passes absolute paths too, including "/" itself.
         Ok(H5Group {
             file: self.file.clone(),
-            group,
+            group: self.group.group(name)?,
         })
     }
 
@@ -252,21 +244,13 @@ impl GroupOp<RustH5> for H5Group {
     }
 
     fn open_dataset(&self, name: &str) -> Result<H5Dataset> {
-        let path = child_path(self.name(), name);
-        let ds = self.file.0.file.dataset(&path)?;
-        Ok(H5Dataset {
-            file: self.file.clone(),
-            path,
-            ds: RwLock::new(ds),
-        })
+        let ds = self.file.0.file.dataset(&child_path(self.name(), name))?;
+        Ok(self.wrap_dataset(ds))
     }
 
     fn delete(&self, name: &str) -> Result<()> {
-        Ok(self
-            .file
-            .0
-            .file
-            .delete_link(&child_path(self.name(), name))?)
+        // `DataContainer::delete` passes absolute paths, which this resolves from the root.
+        Ok(self.group.delete_link(name)?)
     }
 
     fn exists(&self, name: &str) -> Result<bool> {
@@ -307,7 +291,7 @@ impl GroupOp<RustH5> for H5Group {
                 self.group
                     .write_vlen_strings_nd(name, &strs, &u64s(arr.shape()))?
             };
-            return self.wrap_dataset(name, ds);
+            return Ok(self.wrap_dataset(ds));
         }
         // Same as the trait default.
         let shape = arr.shape();
@@ -530,18 +514,12 @@ impl H5Dataset {
     fn rewrite_strings(&self, arr: ArrayD<String>) -> Result<()> {
         let mut ds = self.ds.write().unwrap();
         let file = &self.file.0.file;
-        file.delete_dataset(self.path.trim_start_matches('/'))?;
-        let (parent, name) = self
-            .path
-            .rsplit_once('/')
-            .context("dataset path has no '/'")?;
-        let root = file.root_group();
-        let group = match parent.trim_matches('/') {
-            "" => root,
-            p => root.group(p)?,
-        };
+        let path = ds.name().to_string();
+        file.delete_link(&path)?;
         let strs: Vec<&str> = arr.iter().map(String::as_str).collect();
-        *ds = group.write_vlen_strings_nd(name, &strs, &u64s(arr.shape()))?;
+        *ds = file
+            .root_group()
+            .write_vlen_strings_nd(&path, &strs, &u64s(arr.shape()))?;
         Ok(())
     }
 }
@@ -803,7 +781,7 @@ impl AttributeOp<RustH5> for H5Dataset {
         Ok(self.file.clone())
     }
     fn path(&self) -> PathBuf {
-        self.path.clone().into()
+        self.ds().name().into()
     }
     fn new_json_attr(&mut self, name: &str, value: &Value) -> Result<()> {
         write_json_attr(&*self.ds(), name, value)
@@ -880,11 +858,12 @@ mod tests {
         );
 
         // `DataContainer::delete` passes absolute paths, `overwrite` opens "/".
-        group.new_array_dataset(
+        let data = group.new_array_dataset(
             "data",
             Array1::<u8>::zeros(3).view().into(),
             Default::default(),
         )?;
+        assert_eq!(AttributeOp::path(&data), PathBuf::from("/group/data"));
         assert_eq!(file.open_group("/")?.list()?, ["group"]);
         file.delete("/group")?;
         assert!(!file.exists("group")?);
