@@ -11,7 +11,7 @@ anndata = { version = "0.8.2", path = "../anndata" }
 anyhow = "1.0"
 ndarray = "0.17"
 # TODO switch to crates.io dep once upstream is released.
-rust-hdf5 = { git = "https://github.com/physwkim/rust-hdf5.git", branch = "fix/parallel-read", default-features = false, features = [
+rust-hdf5 = { git = "https://github.com/physwkim/rust-hdf5.git", default-features = false, features = [
     "deflate",
     "simd",
     "blosc",
