@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.3...anndata_rs-v0.6.4) - 2026-12-17
+
+### Fixed
+
+- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+
 ## [0.6.3](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.2...anndata_rs-v0.6.3) - 2026-11-25
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.6...anndata-hdf5-v0.5.7) - 2026-12-17
+
+### Fixed
+
+- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+
 ## [0.5.6](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.5...anndata-hdf5-v0.5.6) - 2026-11-25
 
 ### Other
