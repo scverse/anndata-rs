@@ -747,7 +747,8 @@ mod tests {
 
     #[test]
     fn test_write_slice() -> Result<()> {
-        let store = Zarr::new("test_zarr")?;
+        let dir = tempdir()?;
+        let store = Zarr::new(dir.path().join("test_zarr"))?;
         let config = WriteConfig {
             block_size: Some(vec![2, 2].as_slice().into()),
             ..Default::default()
