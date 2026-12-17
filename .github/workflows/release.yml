@@ -37,17 +37,17 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Build and publish the Python package if release-plz just released it.
+  # Build on every push to main (ci.yml only builds PRs), in parallel with release-plz.
   # Lives in this workflow because tags pushed with GITHUB_TOKEN don’t trigger other workflows.
   build:
-    needs: release-plz-release
-    if: contains(fromJSON(needs.release-plz-release.outputs.releases || '[]').*.package_name, 'anndata_rs')
     permissions:
       contents: read
     uses: ./.github/workflows/build.yml
 
+  # Publish the Python package if release-plz just released it.
   publish-pypi:
-    needs: build
+    needs: [release-plz-release, build]
+    if: contains(fromJSON(needs.release-plz-release.outputs.releases || '[]').*.package_name, 'anndata_rs')
     name: Publish to PyPI
     runs-on: ubuntu-latest
     environment: pypi  # must match the trusted publisher on PyPI
