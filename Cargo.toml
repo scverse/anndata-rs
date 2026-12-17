@@ -21,3 +21,10 @@ uninlined_format_args = "warn"
 #pedantic = { priority = -1, level = "warn" }
 # TODO: remove these “allow”s
 similar_names = "allow"
+
+# Full debug info for polars/hdf5/zarrs etc. made target/ grow to >100 GB
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
