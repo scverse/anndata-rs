@@ -9,9 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0](https://github.com/scverse/anndata-rs/compare/anndata-v0.8.2...anndata-v0.9.0) - 2026-12-17
 
+Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
+
+### Changed (breaking)
+
+- Sparse matrices now use `sprs` instead of `nalgebra-sparse`. `CsrMatrix<T>`/`CscMatrix<T>` become `sprs::CsMatI<T, I, u64>`.
+- `DynCsrMatrix`/`DynCscMatrix` are replaced by `DynIndSparseMatrix` and `DynSparseMatrix<I>`.
+- The index type is now kept (i16 through u64) instead of always converting to `usize`. `DataType::CsrMatrix`/`CscMatrix` become struct variants `{ dtype, index_dtype }`.
+- `backend::iter_containers` is replaced by `backend::read_containers`, which opens a group’s children in parallel and returns errors instead of panicking.
+- Reading a sparse matrix whose `indptr` doesn’t start at 0 is now an error, like in scipy.
+
+### Added
+
+- New ways to move data out without copying (`take_x`, `take`, `drain`, `drain_slice`) and explicit cache control (`is_cached`, `enable_cache`, `disable_cache`).
+- `ArrayConvert` for sparse matrices works for every value type the dense conversion supports, and converting a `DynArray` to `f32` now also accepts i32, i64, u32, u64 and f64 (failing on out-of-range values), as the sparse conversion did.
+
 ### Fixed
 
-- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+- Opening a file with an unreadable `obsm`/`varm`/`obsp`/`varp`/`layers` element returns an error instead of panicking.
+- MatrixMarket import:
+  - Skew-symmetric files are detected (they were read as symmetric, with the wrong sign on mirrored entries).
+  - `double` and `pattern` files are supported.
+  - Sorted reading (`is_sorted()`) keeps empty rows instead of dropping them, and rejects symmetric files instead of reading them wrong.
+- Stepped slices whose span isn’t a multiple of the step get the right length (`0..5` with step 2 has 3 elements, not 2).
+- Sparse index arrays whose values don’t fit the index type return an error instead of panicking.
 
 ## [0.8.2](https://github.com/scverse/anndata-rs/compare/anndata-v0.8.1...anndata-v0.8.2) - 2026-11-25
 

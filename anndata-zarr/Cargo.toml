@@ -1,6 +1,6 @@
 [package]
 name = "anndata-zarr"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Kai Zhang <kai@kzhang.org>"]

@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.7](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.6...anndata-hdf5-v0.5.7) - 2026-12-17
+## [0.6.0](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.6...anndata-hdf5-v0.6.0) - 2026-12-17
+
+Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
+
+### Changed (breaking)
+
+- Updated for `anndata` 0.9 and its new sparse types.
+- Edition 2024, MSRV 1.88 (`anndata` already required it).
 
 ### Fixed
 
-- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+- Index selections are read with HDF5 point selections instead of reading the whole dataset and selecting in memory.
 
 ## [0.5.6](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.5...anndata-hdf5-v0.5.6) - 2026-11-25
 

@@ -128,7 +128,7 @@ fn interval_strat(n: usize) -> impl Strategy<Value = Interval> {
 
 pub fn array_slice_strat(
     shape: &[usize],
-) -> impl Strategy<Value = (ArrayData, Vec<SelectInfoElem>)> {
+) -> impl Strategy<Value = (ArrayData, Vec<SelectInfoElem>)> + use<> {
     array_strat(shape).prop_flat_map(|x| {
         let select = x
             .shape()
@@ -140,7 +140,7 @@ pub fn array_slice_strat(
     })
 }
 
-pub fn array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> {
+pub fn array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> + use<> {
     prop_oneof![
         csr_strat(shape[0], shape[1]),
         csc_strat(shape[0], shape[1]),
@@ -184,7 +184,7 @@ pub fn csc_strat(num_rows: usize, num_cols: usize) -> impl Strategy<Value = Arra
     ]
 }
 
-fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> {
+fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> + use<> {
     let shape = shape.to_vec();
     let s: Vec<_> = shape.clone().into_iter().rev().collect();
     prop_oneof![

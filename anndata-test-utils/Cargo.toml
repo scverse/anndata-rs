@@ -1,7 +1,7 @@
 [package]
 name = "anndata-test-utils"
 version = "0.2.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
@@ -17,8 +17,8 @@ itertools = "0.14"
 polars = { version = "0.55.2", features = ["lazy", "ndarray", "dtype-full"] }
 
 [dev-dependencies]
-anndata-hdf5 = { version = "0.5.7", path = "../anndata-hdf5" }
-anndata-zarr = { version = "0.2.4", path = "../anndata-zarr" }
+anndata-hdf5 = { version = "0.6.0", path = "../anndata-hdf5" }
+anndata-zarr = { version = "0.3.0", path = "../anndata-zarr" }
 rayon = "1.10"
 
 [lints]

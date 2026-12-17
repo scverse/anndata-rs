@@ -7,11 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.4](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.3...anndata_rs-v0.6.4) - 2026-12-17
+## [0.7.0](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.3...anndata_rs-v0.7.0) - 2026-12-17
+
+Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
+
+### Changed
+
+- scipy CSR/CSC matrices with int32 or int64 indices keep their index type.
+- Reading a sparse matrix whose `indptr` doesn’t start at 0 is now an error, like in scipy.
+- Index selections on HDF5 files are read with point selections instead of reading the whole dataset and selecting in memory.
+
+### Added
+
+- New `take_x()` on AnnData and `take()` on elements, which move data out instead of copying it.
 
 ### Fixed
 
-- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+- Assigning an array of unsupported dtype (e.g. float16) raises `TypeError` instead of crashing.
+- CSC matrices with unsorted indices are accepted; invalid CSR/CSC structure (e.g. duplicate CSC entries) raises `ValueError` instead of crashing.
+- Reading a string sparse matrix raises `TypeError` instead of crashing.
+- Opening a file with an unreadable `obsm`/`varm`/`obsp`/`varp`/`layers` element raises an error instead of crashing.
+- `read_mtx`:
+  - Skew-symmetric files are detected (they were read as symmetric, with the wrong sign on mirrored entries).
+  - `double` and `pattern` files are supported.
+  - Sorted reading keeps empty rows instead of dropping them, and rejects symmetric files instead of reading them wrong.
+- Stepped slices whose span isn’t a multiple of the step get the right length (`0:5:2` has 3 elements, not 2).
 
 ## [0.6.3](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.2...anndata_rs-v0.6.3) - 2026-11-25
 

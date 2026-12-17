@@ -1,8 +1,8 @@
 [package]
 name = "anndata-hdf5"
-version = "0.5.7"
-edition = "2021"
-rust-version = "1.65"
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.88"
 authors = ["Kai Zhang <kai@kzhang.org>"]
 description = "HDF5 backend for the anndata package"
 license = "MIT"

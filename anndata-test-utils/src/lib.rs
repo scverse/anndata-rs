@@ -605,12 +605,11 @@ pub fn test_dataframe_index<B: Backend>() {
     fn index_on_disk<B: Backend>(path: &std::path::Path, key: &str) -> DataFrameIndex {
         let store = B::open(path).unwrap();
         let container = DataContainer::<B>::open(&store.open_group("obsm").unwrap(), key).unwrap();
-        let index = DataFrameElem::<B>::try_from(container)
+        DataFrameElem::<B>::try_from(container)
             .unwrap()
             .inner()
             .index
-            .clone();
-        index
+            .clone()
     }
 
     with_tmp_dir(|dir| {
@@ -799,14 +798,12 @@ pub fn test_uns_nesting<B: Backend>() {
             .unwrap()
             .unwrap();
 
-        if let Data::Mapping(middle) = read_back {
-            if let Data::Mapping(inner) = middle.get("inner").unwrap() {
-                if let Data::Scalar(anndata::data::DynScalar::I32(val)) = inner.get("val").unwrap()
-                {
-                    assert_eq!(*val, 42);
-                    return;
-                }
-            }
+        if let Data::Mapping(middle) = read_back
+            && let Data::Mapping(inner) = middle.get("inner").unwrap()
+            && let Data::Scalar(anndata::data::DynScalar::I32(val)) = inner.get("val").unwrap()
+        {
+            assert_eq!(*val, 42);
+            return;
         }
         panic!("Nested uns extraction failed to match structure");
     });

@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.4](https://github.com/scverse/anndata-rs/compare/anndata-zarr-v0.2.3...anndata-zarr-v0.2.4) - 2026-12-17
+## [0.3.0](https://github.com/scverse/anndata-rs/compare/anndata-zarr-v0.2.3...anndata-zarr-v0.3.0) - 2026-12-17
 
-### Fixed
+Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
 
-- Performance and Storage Improvements ([#73](https://github.com/scverse/anndata-rs/pull/73))
+### Changed (breaking)
+
+- Updated for `anndata` 0.9 and its new sparse types.
+
+### Added
+
+- Can open cloud and remote stores via `object_store`: `s3://`, `http(s)://`, plus GCP and Azure support.
+  New dependencies: `object_store`, `zarrs_object_store`, `tokio`, `url`.
 
 ## [0.2.3](https://github.com/scverse/anndata-rs/compare/anndata-zarr-v0.2.2...anndata-zarr-v0.2.3) - 2026-11-25
 
