@@ -56,6 +56,7 @@ jobs:
         pytest -v --durations=0 ${GITHUB_WORKSPACE}/python/tests
 
   build:
+    if: github.event_name == 'pull_request'  # on main, release.yml builds
     permissions:
       contents: read
     uses: ./.github/workflows/build.yml
@@ -71,4 +72,5 @@ jobs:
     - name: Decide whether the needed jobs succeeded or failed
       uses: re-actors/alls-green@v1.3.0
       with:
+        allowed-skips: build
         jobs: ${{ toJSON(needs) }}
