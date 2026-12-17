@@ -79,15 +79,15 @@ Add the crates you need to `Cargo.toml`:
 
 ```toml
 [dependencies]
-anndata = "0.7"
-anndata-hdf5 = "0.6" # HDF5/.h5ad support
+anndata = "0.8"
+anndata-hdf5 = "0.5" # HDF5/.h5ad support
 anndata-zarr = "0.2" # Zarr support
 ```
 
 ### Python from source
 
 ```bash
-git clone https://github.com/kaizhang/anndata-rs.git
+git clone https://github.com/scverse/anndata-rs.git
 cd anndata-rs/python
 pip install .
 ```
@@ -95,7 +95,7 @@ pip install .
 ## Documentation
 
 - [Usage Guide](USAGE.md)
-- [Python docs](python/docs/index.rst)
+- [Python docs](https://anndata-rs.readthedocs.io/)
 - [API Reference](https://docs.rs/anndata)
 - [AnnData specification](https://anndata.readthedocs.io/)
 

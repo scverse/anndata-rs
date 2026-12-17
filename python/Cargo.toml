@@ -1,21 +1,20 @@
 [package]
 name = "anndata_rs"
-version = "0.6.0"
+version = "0.6.3"
 edition = "2021"
 authors = ["Kai Zhang <kai@kzhang.org>"]
 description = "Rust APIs"
 license = "MIT"
-repository = "https://github.com/"
-homepage = "https://github.com/"
+repository = "https://github.com/scverse/anndata-rs"
 keywords = ["data"]
 
 [dependencies]
-pyanndata = { version = "0.7.1", path = "../pyanndata" }
+pyanndata = { version = "0.7.3", path = "../pyanndata" }
 pyo3-log = "0.13.4"
 
 [dependencies.pyo3]
 version = "0.29"
-features = ["multiple-pymethods"]
+features = ["multiple-pymethods", "abi3-py310", "experimental-inspect"]
 
 [features]
 extension-module = ["pyo3/extension-module", "pyanndata/extension-module"]

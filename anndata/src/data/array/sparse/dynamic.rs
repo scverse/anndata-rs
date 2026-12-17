@@ -6,11 +6,12 @@ use crate::data::{
     data_traits::*,
     slice::{SelectInfoElem, Shape},
 };
+use crate::macros::arith;
 
 use crate::data::DynScalar;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use ndarray::ArrayD;
-use num::{FromPrimitive, ToPrimitive};
+use num::{NumCast, ToPrimitive};
 use sprs::{CsMatI, SpIndex};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,21 +79,21 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayConvert<
             DynSparseMatrix::I8(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::I16(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::I32(data) => {
-                convert_sparse_with(data, |x| Ok(f32::from_i32(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::I64(data) => {
-                convert_sparse_with(data, |x| Ok(f32::from_i64(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::U8(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::U16(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::U32(data) => {
-                convert_sparse_with(data, |x| Ok(f32::from_u32(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::U64(data) => {
-                convert_sparse_with(data, |x| Ok(f32::from_u64(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::F64(data) => {
-                convert_sparse_with(data, |x| Ok(f32::from_f64(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::Bool(data) => convert_sparse_with(data, |x| Ok(x.into())),
             v => bail!(
@@ -114,13 +115,13 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayConvert<
             DynSparseMatrix::I16(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::I32(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::I64(data) => {
-                convert_sparse_with(data, |x| Ok(f64::from_i64(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::U8(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::U16(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::U32(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::U64(data) => {
-                convert_sparse_with(data, |x| Ok(f64::from_u64(x).unwrap()))
+                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
             }
             DynSparseMatrix::F32(data) => convert_sparse_with(data, |x| Ok(x.into())),
             DynSparseMatrix::Bool(data) => convert_sparse_with(data, |x| Ok(x.into())),
@@ -260,71 +261,19 @@ impl<T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
     for DynSparseMatrix<T>
 {
     fn sum(&self) -> f64 {
-        match self {
-            DynSparseMatrix::I8(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::I16(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::I32(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::I64(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::U8(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::U16(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::U32(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::U64(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::F32(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::F64(arr) => ArrayArithmetic::sum(arr),
-            DynSparseMatrix::Bool(_) => panic!("Cannot compute sum for Bool sparse matrix"),
-            DynSparseMatrix::String(_) => panic!("Cannot compute sum for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, arith, panic, sum)
     }
 
     fn sum_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
-        match self {
-            DynSparseMatrix::I8(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::I16(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::I32(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::I64(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::U8(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::U16(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::U32(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::U64(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::F32(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::F64(arr) => ArrayArithmetic::sum_axis(arr, axis),
-            DynSparseMatrix::Bool(_) => panic!("Cannot compute sum for Bool sparse matrix"),
-            DynSparseMatrix::String(_) => bail!("Cannot compute sum for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, arith, bail, sum_axis, axis)
     }
 
     fn min(&self) -> f64 {
-        match self {
-            DynSparseMatrix::I8(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::I16(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::I32(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::I64(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::U8(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::U16(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::U32(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::U64(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::F32(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::F64(arr) => ArrayArithmetic::min(arr),
-            DynSparseMatrix::Bool(_) => panic!("Cannot compute min for Bool sparse matrix"),
-            DynSparseMatrix::String(_) => panic!("Cannot compute min for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, arith, panic, min)
     }
 
     fn max(&self) -> f64 {
-        match self {
-            DynSparseMatrix::I8(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::I16(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::I32(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::I64(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::U8(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::U16(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::U32(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::U64(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::F32(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::F64(arr) => ArrayArithmetic::max(arr),
-            DynSparseMatrix::Bool(_) => panic!("Cannot compute max for Bool sparse matrix"),
-            DynSparseMatrix::String(_) => panic!("Cannot compute max for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, arith, panic, max)
     }
 }
 
@@ -681,3 +630,31 @@ macro_rules! impl_tryfrom_dynind_to_dynsparse {
 }
 
 impl_tryfrom_dynind_to_dynsparse!(i16, I16, i32, I32, i64, I64, u16, U16, u32, U32, u64, U64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn csr<T>(vals: Vec<T>) -> CsMatI<T, u64, u64> {
+        let n = vals.len() as u64;
+        CsMatI::new((1, n as usize), vec![0, n], (0..n).collect(), vals)
+    }
+
+    #[test]
+    fn convert_and_arith() {
+        let m = DynSparseMatrix::I64(csr(vec![1i64, 2]));
+        let r: CsMatI<f32, u64, u64> = m.clone().try_convert().unwrap();
+        assert_eq!(r.data(), &[1.0, 2.0]);
+        let r: CsMatI<u32, u64, u64> = m.try_convert().unwrap();
+        assert_eq!(r.data(), &[1, 2]);
+        let r: Result<CsMatI<u32, u64, u64>> = DynSparseMatrix::I8(csr(vec![-1i8])).try_convert();
+        assert!(r.is_err());
+        let r: CsMatI<f64, u64, u64> = DynSparseMatrix::Bool(csr(vec![true]))
+            .try_convert()
+            .unwrap();
+        assert_eq!(r.data(), &[1.0]);
+        let s = DynSparseMatrix::String(csr(vec!["a".to_owned()]));
+        assert!(s.sum_axis(0).is_err());
+        assert!(DynSparseMatrix::U8(csr(vec![3u8])).sum_axis(1).is_ok());
+    }
+}

@@ -1,28 +1,30 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = [ "hatchling" ]
+
 [project]
 name = "anndata-rs-benchmarks"
 version = "0.0.0"
 description = "Reference benchmarks comparing anndata-rs against the native Python anndata/scipy stack."
 requires-python = ">=3.11,<3.14"
-dependencies = [
-    "anndata>=0.11",
-    "numpy>=2,<3",
-    "scipy>=1.11",
-    "pandas>=2.2,<3",
-    "h5py>=3.11",
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
 ]
-
-[project.optional-dependencies]
+dependencies = [
+  "anndata>=0.11",
+  "h5py>=3.11",
+  "numpy>=2,<3",
+  "pandas>=2.2,<3",
+  "scipy>=1.11",
+]
 # Building the Rust extension is slow; keep it opt-in via `uv sync --extra rust`.
-rust = ["anndata_rs"]
+optional-dependencies.rust = [ "anndata-rs" ]
+scripts.bench-anndata = "anndata_rs_benchmarks.anndata_bench:main"
+scripts.bench-io = "anndata_rs_benchmarks.io_bench:main"
+scripts.bench-select = "anndata_rs_benchmarks.select_bench:main"
 
-[project.scripts]
-bench-select = "anndata_rs_benchmarks.select_bench:main"
-bench-io = "anndata_rs_benchmarks.io_bench:main"
-bench-anndata = "anndata_rs_benchmarks.anndata_bench:main"
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/anndata_rs_benchmarks"]
+[tool.hatch]
+build.targets.wheel.packages = [ "src/anndata_rs_benchmarks" ]

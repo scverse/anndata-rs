@@ -28,7 +28,7 @@ Clone the repository and install from the ``python`` package directory:
 
 ::
 
-    git clone https://github.com/kaizhang/anndata-rs.git
+    git clone https://github.com/scverse/anndata-rs.git
     cd anndata-rs/python
     pip install .
 

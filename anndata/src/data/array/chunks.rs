@@ -1,6 +1,6 @@
 use crate::backend::{AttributeOp, Backend, BackendData, DataContainer, GroupOp, ScalarType};
 use crate::data::SparseMatrixLayoutE;
-use crate::data::{ArrayData, array::DynArray, array::utils::ExtendableDataset};
+use crate::data::{ArrayData, Element, array::DynArray, array::utils::ExtendableDataset};
 use crate::{ArrayElem, Selectable};
 
 use super::{CsrNonCanonical, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMatrix};
@@ -186,79 +186,35 @@ impl<B: Backend> ArrayBuilder<B> {
         G: GroupOp<B>,
     {
         let chunk_size = vec![1000; ndim].into();
-        let data = match dtype {
-            ScalarType::U8 => Self::U8(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::U16 => Self::U16(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::U32 => Self::U32(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::U64 => Self::U64(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::I8 => Self::I8(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::I16 => Self::I16(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::I32 => Self::I32(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::I64 => Self::I64(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::F32 => Self::F32(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::F64 => Self::F64(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::Bool => Self::Bool(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-            ScalarType::String => Self::String(ExtendableDataset::with_capacity(
-                location, name, chunk_size,
-            )?),
-        };
-        Ok(data)
+        macro_rules! fun {
+            ($ty:ident) => {
+                paste::paste! {
+                    Self::[<$ty:camel>](ExtendableDataset::with_capacity(location, name, chunk_size)?)
+                }
+            };
+        }
+        Ok(crate::macros::dyn_match!(dtype, ScalarType, fun))
     }
 
     fn add(&mut self, array: ArrayData) -> Result<()> {
-        match self {
-            Self::U8(data) => data.extend(0, ArrayD::<u8>::try_from(array)?.view()),
-            Self::U16(data) => data.extend(0, ArrayD::<u16>::try_from(array)?.view()),
-            Self::U32(data) => data.extend(0, ArrayD::<u32>::try_from(array)?.view()),
-            Self::U64(data) => data.extend(0, ArrayD::<u64>::try_from(array)?.view()),
-            Self::I8(data) => data.extend(0, ArrayD::<i8>::try_from(array)?.view()),
-            Self::I16(data) => data.extend(0, ArrayD::<i16>::try_from(array)?.view()),
-            Self::I32(data) => data.extend(0, ArrayD::<i32>::try_from(array)?.view()),
-            Self::I64(data) => data.extend(0, ArrayD::<i64>::try_from(array)?.view()),
-            Self::F32(data) => data.extend(0, ArrayD::<f32>::try_from(array)?.view()),
-            Self::F64(data) => data.extend(0, ArrayD::<f64>::try_from(array)?.view()),
-            Self::Bool(data) => data.extend(0, ArrayD::<bool>::try_from(array)?.view()),
-            Self::String(data) => data.extend(0, ArrayD::<String>::try_from(array)?.view()),
+        macro_rules! fun {
+            ($variant:ident, $data:expr) => {
+                $data.extend(0, ArrayD::try_from(array)?.view())
+            };
         }
+        crate::macros::dyn_map!(self, Self, fun)
     }
 
     fn finish(self) -> Result<DataContainer<B>> {
-        let (dataset, encoding_type) = match self {
-            Self::U8(data) => (data.finish()?, "array"),
-            Self::U16(data) => (data.finish()?, "array"),
-            Self::U32(data) => (data.finish()?, "array"),
-            Self::U64(data) => (data.finish()?, "array"),
-            Self::I8(data) => (data.finish()?, "array"),
-            Self::I16(data) => (data.finish()?, "array"),
-            Self::I32(data) => (data.finish()?, "array"),
-            Self::I64(data) => (data.finish()?, "array"),
-            Self::F32(data) => (data.finish()?, "array"),
-            Self::F64(data) => (data.finish()?, "array"),
-            Self::Bool(data) => (data.finish()?, "array"),
-            Self::String(data) => (data.finish()?, "string-array"),
-        };
+        macro_rules! fun {
+            (String, $data:expr) => {
+                ($data.finish()?, "string-array")
+            };
+            ($variant:ident, $data:expr) => {
+                ($data.finish()?, "array")
+            };
+        }
+        let (dataset, encoding_type) = crate::macros::dyn_map!(self, Self, fun);
         let mut container = DataContainer::<B>::Dataset(dataset);
         container.new_attr("encoding-type", encoding_type)?;
         container.new_attr("encoding-version", "0.2.0")?;
@@ -328,80 +284,23 @@ impl ArrayChunk for DynArray {
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-        match iter.peek().context("input iterator is empty")? {
-            DynArray::U8(_) => ArrayD::<u8>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::U16(_) => ArrayD::<u16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::U32(_) => ArrayD::<u32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::U64(_) => ArrayD::<u64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::I8(_) => ArrayD::<i8>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::I16(_) => ArrayD::<i16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::I32(_) => ArrayD::<i32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::I64(_) => ArrayD::<i64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::F32(_) => ArrayD::<f32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::F64(_) => ArrayD::<f64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::Bool(_) => ArrayD::<bool>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynArray::String(_) => ArrayD::<String>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
+        let dtype = iter
+            .peek()
+            .context("input iterator is empty")?
+            .data_type()
+            .scalar_type()
+            .expect("Dyn* types always have a scalar type");
+        macro_rules! fun {
+            ($ty:ty) => {
+                ArrayD::<$ty>::write_by_chunk(
+                    iter.map(|x| x.try_into().unwrap()),
+                    location,
+                    name,
+                    None,
+                )
+            };
         }
+        crate::macros::dyn_match!(dtype, ScalarType, fun)
     }
 }
 
@@ -455,80 +354,23 @@ impl ArrayChunk for DynCsrNonCanonical {
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-        match iter.peek().context("input iterator is empty")? {
-            DynCsrNonCanonical::U8(_) => CsrNonCanonical::<u8>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::U16(_) => CsrNonCanonical::<u16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::U32(_) => CsrNonCanonical::<u32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::U64(_) => CsrNonCanonical::<u64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::I8(_) => CsrNonCanonical::<i8>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::I16(_) => CsrNonCanonical::<i16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::I32(_) => CsrNonCanonical::<i32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::I64(_) => CsrNonCanonical::<i64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::F32(_) => CsrNonCanonical::<f32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::F64(_) => CsrNonCanonical::<f64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::Bool(_) => CsrNonCanonical::<bool>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
-            DynCsrNonCanonical::String(_) => CsrNonCanonical::<String>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                None,
-            ),
+        let dtype = iter
+            .peek()
+            .context("input iterator is empty")?
+            .data_type()
+            .scalar_type()
+            .expect("Dyn* types always have a scalar type");
+        macro_rules! fun {
+            ($ty:ty) => {
+                CsrNonCanonical::<$ty>::write_by_chunk(
+                    iter.map(|x| x.try_into().unwrap()),
+                    location,
+                    name,
+                    None,
+                )
+            };
         }
+        crate::macros::dyn_match!(dtype, ScalarType, fun)
     }
 }
 

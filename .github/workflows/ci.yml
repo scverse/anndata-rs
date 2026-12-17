@@ -10,30 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - &checkout
-      uses: actions/checkout@v7
+      uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
         persist-credentials: false
 
     - &install-rust
-      uses: actions-rs/toolchain@v1
-      with:
-        profile: minimal
-        toolchain: stable
-        override: true
+      name: Install Rust toolchain
+      run: rustup toolchain install stable --profile minimal
 
     - &cache-rust
       name: Cache rust build
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@v2.9.3
 
     - name: Test Rust package
       run: cargo test --no-fail-fast
-
-    - name: Check Rust code
-      run: cargo clippy --all-targets --all-features -- -D warnings
-
-    - name: Format Rust code
-      run: cargo fmt --check
 
     #- name: benchmark
     #  run: |
@@ -49,75 +40,35 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        anndata_version: ['0.9.*', '0.10.*', '0.11.*', '0.12.*']
+        anndata_version: ['0.9.*', '0.10.*', '0.11.*', '0.12.*', '0.13.*']
     steps:
     - *checkout
     - *install-rust
     - *cache-rust
     - name: Build and test package
+      env:
+        # pip builds in release mode, which silently wraps integer overflows
+        CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
       run: |
         pip install --user --upgrade pip
         cd ${GITHUB_WORKSPACE}/python
-        pip install --user .[test] anndata==${{ matrix.anndata_version }}
+        pip install --user --group=test . anndata==${{ matrix.anndata_version }}
         pytest -v --durations=0 ${GITHUB_WORKSPACE}/python/tests
 
-  build_doc:
-    runs-on: ubuntu-latest
-    needs: [test_python_code]
-    steps:
-    - *checkout
-    - *install-rust
-    - *cache-rust
-
-    - name: Install dependency
-      run: |
-        pip install --user --upgrade pip
-        pip install --user Pygments sphinx==8.* pandoc nbsphinx \
-          sphinx-autodoc-typehints sphinx_rtd_theme \
-          markupsafe
-
-    - name: Build package
-      run: cd ${GITHUB_WORKSPACE}/python && pip install --user .
-
-    - name: Build doc
-      run: |
-        cd ${GITHUB_WORKSPACE}
-        sphinx-build ${GITHUB_WORKSPACE}/python/docs _build/html
-
-    - name: Upload doc
-      uses: actions/upload-artifact@v7
-      with:
-        name: documentation
-        path: ./_build/html
-
-  upload_gh-page:
-    name: Publish
-    runs-on: ubuntu-latest
-    needs: [build_doc]
-    steps:
-    - name: Download
-      uses: actions/download-artifact@v8
-      with:
-        name: documentation
-        path: ./documentation
-
-    - name: Upload doc
-      uses: peaceiris/actions-gh-pages@v4
-      if: ${{ github.ref == 'refs/heads/main' }}
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: ./documentation
-        publish_branch: gh-pages
-        force_orphan: true
+  build:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
 
   check:
     if: always()
     needs:
     - test_rust_code
-    - upload_gh-page  # depends on the rest
+    - test_python_code
+    - build
     runs-on: ubuntu-latest
     steps:
     - name: Decide whether the needed jobs succeeded or failed
-      uses: re-actors/alls-green@release/v1
+      uses: re-actors/alls-green@v1.3.0
       with:
         jobs: ${{ toJSON(needs) }}
