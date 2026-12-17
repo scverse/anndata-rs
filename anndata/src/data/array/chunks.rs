@@ -241,9 +241,23 @@ impl ArrayChunk for ArrayData {
             ArrayData::Array(_) => {
                 DynArray::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
             }
-            ArrayData::CsrMatrix(_) | ArrayData::CsrNonCanonical(_) | ArrayData::CscMatrix(_) => {
+            // shortcut: the first chunk picks the writer, so mixing canonical and
+            // non-canonical CSR chunks panics. Upgrade if chunked reads of files with
+            // duplicate indices need to be rewritten.
+            ArrayData::CsrNonCanonical(_) => DynCsrNonCanonical::write_by_chunk(
+                iter.map(|x| {
+                    x.try_into()
+                        .expect("cannot mix non-canonical and canonical CSR chunks")
+                }),
+                location,
+                name,
+            ),
+            ArrayData::CsrMatrix(_) | ArrayData::CscMatrix(_) => {
                 DynIndSparseMatrix::write_by_chunk(
-                    iter.map(|x| x.try_into().unwrap()),
+                    iter.map(|x| {
+                        x.try_into()
+                            .expect("all sparse chunks must be canonical and of one layout")
+                    }),
                     location,
                     name,
                 )

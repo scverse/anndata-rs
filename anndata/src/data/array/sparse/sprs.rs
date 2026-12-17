@@ -14,7 +14,11 @@ use crate::{
     data::{DynArray, Element, MetaData, SelectInfoElem, SelectInfoElemBounds, Shape, Stackable},
 };
 
-fn read_indices<B: Backend, D: DatasetOp<B>, T: BackendData + SpIndex + num::FromPrimitive>(
+pub(super) fn read_indices<
+    B: Backend,
+    D: DatasetOp<B>,
+    T: BackendData + SpIndex + num::FromPrimitive,
+>(
     dataset: &D,
 ) -> anyhow::Result<Vec<T>> {
     if dataset.dtype()? == T::DTYPE {
@@ -34,8 +38,7 @@ fn read_indices<B: Backend, D: DatasetOp<B>, T: BackendData + SpIndex + num::Fro
     }
 }
 
-#[allow(dead_code)]
-fn read_indices_slice<
+pub(super) fn read_indices_slice<
     B: Backend,
     D: DatasetOp<B>,
     T: BackendData + SpIndex + num::FromPrimitive,
@@ -97,15 +100,17 @@ fn try_new_checked_parallel<N, T: SpIndex>(
         bail!("indptr values are not sorted");
     }
 
-    let offset = indptr[0];
-    let nnz = indptr[indptr.len() - 1] - offset;
+    // Like scipy: `read_select` treats indptr values as absolute positions in data.
+    if indptr[0] != 0 {
+        bail!("indptr must start at 0");
+    }
+    let nnz = indptr[indptr.len() - 1];
     if nnz as usize != indices.len() {
         bail!("indices length and indptr nnz do not match");
     }
 
     indptr.par_windows(2).try_for_each(|range| {
-        let start = (range[0] - offset) as usize;
-        let end = (range[1] - offset) as usize;
+        let (start, end) = (range[0] as usize, range[1] as usize);
         let mut prev = None;
         for &idx in &indices[start..end] {
             let idx_usize = idx
@@ -724,12 +729,10 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                     let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
                         .par_iter()
                         .map(|&(start, end)| {
-                            let indptr = indptr_ds
-                                .read_array_slice::<u64, _, Ix1>(&[SelectInfoElem::from(
-                                    start..end + 1,
-                                )])?
-                                .into_raw_vec_and_offset()
-                                .0;
+                            let indptr = read_indices_slice::<B, _, u64, _>(
+                                &indptr_ds,
+                                &[SelectInfoElem::from(start..end + 1)],
+                            )?;
                             let nnz_start = indptr[0] as usize;
                             let nnz_end = *indptr.last().unwrap() as usize;
                             let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
@@ -739,11 +742,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                                         .read_array_slice::<N, _, Ix1>(&nnz_slice)
                                         .map(|x| x.into_raw_vec_and_offset().0)
                                 },
-                                || {
-                                    indices_ds
-                                        .read_array_slice::<T, _, Ix1>(&nnz_slice)
-                                        .map(|x| x.into_raw_vec_and_offset().0)
-                                },
+                                || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),
                             );
                             Ok((indptr, indices?, data?))
                         })

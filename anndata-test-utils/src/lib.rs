@@ -121,7 +121,42 @@ where
 
     // Currently canonicalize() only works if there are no duplicates.
     // So it should return Err(self) here.
-    assert!(non_canonical.canonicalize().is_err());
+    let non_canonical = non_canonical.canonicalize().unwrap_err();
+
+    // Partial reads fall back to non-canonical too, keeping the value dtype
+    // (i32, not the i64 index dtype)
+    let sliced: CsrNonCanonical<i32> = adata
+        .x()
+        .slice::<ArrayData, _>(&[SelectInfoElem::from(0..2)])
+        .unwrap()
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(sliced.nrows(), 2);
+
+    // Stepped slices must not take the contiguous fast path
+    let step = SelectInfoElem::Slice(ndarray::Slice::new(0, Some(4), 2));
+    let stepped: CsrNonCanonical<i32> = adata
+        .x()
+        .slice::<ArrayData, _>(&[step])
+        .unwrap()
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let rows_0_2 = TriMatI::from_triplets((2, 4), vec![0, 0, 1], vec![0, 0, 3], vec![1, 10, 5]);
+    assert_eq!(stepped, CsrNonCanonical::from(&rows_0_2));
+
+    // Non-canonical data can be written chunk by chunk, also as `ArrayData`
+    // (which chunked reads produce)
+    adata
+        .obsm()
+        .add_iter(
+            "nc",
+            std::iter::once(ArrayData::from(non_canonical.clone())),
+        )
+        .unwrap();
+    let read: CsrNonCanonical<i32> = adata.obsm().get_item("nc").unwrap().unwrap();
+    assert_eq!(read, non_canonical);
 }
 
 pub fn test_mixed_layers<B: Backend>() {
@@ -313,7 +348,8 @@ pub fn test_anndataset_mixed_layouts<B: Backend>() {
 struct SparseFixture {
     encoding_type: &'static str,
     shape: Vec<u64>,
-    indptr: Vec<u64>,
+    /// int32, as scipy usually writes it, so reading has to cast
+    indptr: Vec<i32>,
     indices: Vec<i32>,
     data: Vec<i64>,
 }
@@ -378,22 +414,26 @@ fn append_corrupt_sparse_cases(
     let mut bad = valid.clone();
     bad.indptr = vec![0, 2, 4];
     cases.push((format!("{prefix}_indptr_nnz_mismatch"), bad));
+
+    // consistent if indptr were absolute, but scipy requires indptr[0] == 0
+    let mut bad = valid.clone();
+    bad.indptr = vec![1, 3, 4];
+    bad.indices = vec![0, 0, 2, 1];
+    bad.data = vec![9, 1, 2, 3];
+    cases.push((format!("{prefix}_indptr_not_starting_at_0"), bad));
 }
 
 pub fn test_corrupt_sparse_full_read<B: Backend>() {
     let mut cases = Vec::new();
 
-    append_corrupt_sparse_cases(
-        &mut cases,
-        "csr",
-        SparseFixture {
-            encoding_type: "csr_matrix",
-            shape: vec![2, 3],
-            indptr: vec![0, 2, 3],
-            indices: vec![0, 2, 1],
-            data: vec![1, 2, 3],
-        },
-    );
+    let valid_csr = SparseFixture {
+        encoding_type: "csr_matrix",
+        shape: vec![2, 3],
+        indptr: vec![0, 2, 3],
+        indices: vec![0, 2, 1],
+        data: vec![1, 2, 3],
+    };
+    append_corrupt_sparse_cases(&mut cases, "csr", valid_csr.clone());
     append_corrupt_sparse_cases(
         &mut cases,
         "csc",
@@ -418,6 +458,17 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
                 "corrupt sparse fixture should fail: {name}"
             );
         }
+
+        // The valid fixture (with int32 indptr) can be read partially
+        let path = dir.join("valid_csr");
+        write_sparse_x::<B>(&path, &valid_csr);
+        let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
+        let sliced = adata
+            .x()
+            .slice::<CsMatI<i64, i32, u64>, _>(&[SelectInfoElem::from(1..2)])
+            .unwrap()
+            .unwrap();
+        assert_eq!(sliced, CsMatI::new((1, 3), vec![0, 1], vec![1], vec![3]));
     });
 }
 

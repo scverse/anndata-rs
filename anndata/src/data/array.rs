@@ -296,11 +296,13 @@ impl Readable for ArrayData {
             DataType::Categorical | DataType::Array(_) => {
                 DynArray::read(container).map(ArrayData::Array)
             }
+            // fall back for CSR data that sprs rejects (e.g. duplicate indices)
             DataType::CsrMatrix(value_dtype, index_dtype) => {
-                match DynIndSparseMatrix::read_with_types(container, value_dtype, index_dtype) {
-                    Ok(data) => Ok(ArrayData::CsrMatrix(data)),
-                    Err(_) => DynCsrNonCanonical::read(container).map(ArrayData::CsrNonCanonical),
-                }
+                DynIndSparseMatrix::read_with_types(container, value_dtype, index_dtype)
+                    .map(ArrayData::CsrMatrix)
+                    .or_else(|_| {
+                        DynCsrNonCanonical::read(container).map(ArrayData::CsrNonCanonical)
+                    })
             }
             DataType::CscMatrix(value_dtype, index_dtype) => {
                 DynIndSparseMatrix::read_with_types(container, value_dtype, index_dtype)
@@ -476,9 +478,12 @@ impl ReadableArray for ArrayData {
             DataType::Categorical | DataType::Array(_) => {
                 DynArray::read_select(container, info).map(ArrayData::Array)
             }
-            DataType::CsrMatrix(_, _) => {
-                DynIndSparseMatrix::read_select(container, info).map(ArrayData::CsrMatrix)
-            }
+            // Like `read`: fall back for CSR data that sprs rejects
+            DataType::CsrMatrix(_, _) => DynIndSparseMatrix::read_select(container, info)
+                .map(ArrayData::CsrMatrix)
+                .or_else(|_| {
+                    DynCsrNonCanonical::read_select(container, info).map(ArrayData::CsrNonCanonical)
+                }),
             DataType::CscMatrix(_, _) => {
                 DynIndSparseMatrix::read_select(container, info).map(ArrayData::CscMatrix)
             }

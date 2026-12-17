@@ -8,12 +8,13 @@ use crate::data::{
     slice::{SelectInfoElem, Shape},
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use ndarray::{ArrayD, Ix1};
 use num::ToPrimitive;
 use sprs::{CsMatI, TriMatI};
 
 use super::DynSparseMatrix;
+use super::sprs::{read_indices, read_indices_slice};
 
 #[derive(Debug, Clone, PartialEq)]
 #[allow(dead_code)]
@@ -314,13 +315,13 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Readabl
         B: Backend,
         S: AsRef<SelectInfoElem>,
     {
-        if let DataType::CsrMatrix(_ty, tp) = container.encoding_type()? {
+        if let DataType::CsrMatrix(ty, _) = container.encoding_type()? {
             macro_rules! fun {
                 ($variant:ident) => {
                     CsrNonCanonical::<$variant, I>::read_select(container, info).map(Into::into)
                 };
             }
-            crate::macros::dyn_match!(tp, ScalarType, fun)
+            crate::macros::dyn_match!(ty, ScalarType, fun)
         } else {
             bail!("the container does not contain a csr matrix");
         }
@@ -568,18 +569,8 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive> Readab
             },
             || {
                 rayon::join(
-                    || {
-                        group
-                            .open_dataset("indptr")?
-                            .read_array::<u64, Ix1>()
-                            .map(|x| x.into_raw_vec_and_offset().0)
-                    },
-                    || {
-                        group
-                            .open_dataset("indices")?
-                            .read_array::<I, Ix1>()
-                            .map(|x| x.into_raw_vec_and_offset().0)
-                    },
+                    || read_indices::<B, _, u64>(&group.open_dataset("indptr")?),
+                    || read_indices::<B, _, I>(&group.open_dataset("indices")?),
                 )
             },
         );
@@ -609,26 +600,33 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
         B: Backend,
         S: AsRef<SelectInfoElem>,
     {
-        if info.as_ref().len() != 2 {
-            panic!("index must have length 2");
-        }
+        ensure!(info.len() <= 2, "index must have at most length 2");
+        // Missing trailing axes are fully selected
+        let full = SelectInfoElem::full();
+        let info: Vec<&SelectInfoElem> = info
+            .iter()
+            .map(AsRef::as_ref)
+            .chain(std::iter::repeat(&full))
+            .take(2)
+            .collect();
 
-        if info.iter().all(|s| s.as_ref().is_full()) {
+        if info.iter().all(|s| s.is_full()) {
             return Self::read(container);
         }
 
-        let data = if let SelectInfoElem::Slice(s) = info[0].as_ref() {
+        let data = if let SelectInfoElem::Slice(s) = info[0]
+            && s.step == 1
+        {
             let group = container.as_group()?;
             let indptr_slice = if let Some(end) = s.end {
                 SelectInfoElem::from(s.start..end + 1)
             } else {
                 SelectInfoElem::from(s.start..)
             };
-            let mut indptr: Vec<u64> = group
-                .open_dataset("indptr")?
-                .read_array_slice::<u64, _, Ix1>(&[indptr_slice])?
-                .into_raw_vec_and_offset()
-                .0;
+            let mut indptr: Vec<u64> = read_indices_slice::<B, _, u64, _>(
+                &group.open_dataset("indptr")?,
+                &[indptr_slice],
+            )?;
             let lo = indptr[0];
             let slice = SelectInfoElem::from(lo as usize..indptr[indptr.len() - 1] as usize);
             let (data, indices) = rayon::join(
@@ -638,12 +636,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                         .read_array_slice::<N, _, Ix1>(&[&slice])
                         .map(|x| x.into_raw_vec_and_offset().0)
                 },
-                || {
-                    group
-                        .open_dataset("indices")?
-                        .read_array_slice::<I, _, Ix1>(&[&slice])
-                        .map(|x| x.into_raw_vec_and_offset().0)
-                },
+                || read_indices_slice::<B, _, I, _>(&group.open_dataset("indices")?, &[&slice]),
             );
             indptr.iter_mut().for_each(|x| *x -= lo);
             Self::from_csr_data(
@@ -653,9 +646,9 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 indices?,
                 data?,
             )
-            .select_axis(1, info[1].as_ref())
+            .select_axis(1, info[1])
         } else {
-            Self::read(container)?.select(info)
+            Self::read(container)?.select(&info)
         };
         Ok(data)
     }
