@@ -12,5 +12,3 @@ __pycache__/
 *.h5ad
 *.h5
 !**/tests/data/*.h5ad
-
-/.vscode/

@@ -1,16 +1,18 @@
-from anndata_rs import AnnData, AnnDataSet, read
-
-import pytest
 import math
+import uuid
+from pathlib import Path
+
 import anndata as ad
 import numpy as np
 import pandas as pd
 import polars as pl
-from pathlib import Path
-import uuid
-from scipy.sparse import csr_matrix, csc_matrix
-from hypothesis import given, settings, HealthCheck, strategies as st
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from hypothesis.extra.numpy import *
+from scipy.sparse import csc_matrix, csr_matrix
+
+from anndata_rs import AnnData, AnnDataSet, read
 
 BACKENDS = ["hdf5"]
 
@@ -60,24 +62,20 @@ def test_basic(x, tmp_path, backend):
     )
 
     # Dataframe
-    df = pl.DataFrame(
-        {
-            "a": [1, 2, 3, 4, 5],
-            "b": ["one", "two", "three", "four", "five"],
-        }
-    )
+    df = pl.DataFrame({
+        "a": [1, 2, 3, 4, 5],
+        "b": ["one", "two", "three", "four", "five"],
+    })
     adata.uns["df"] = df
     assert df.equals(adata.uns["df"])
     df = pl.DataFrame({"a": [], "b": []}, schema=[("a", pl.Float32), ("b", pl.Float32)])
     adata.uns["df"] = df
     assert df.equals(adata.uns["df"])
 
-    adata.uns["df"] = pl.DataFrame(
-        {
-            "a": [1, 2, 3],
-            "b": ["one", "two", "three"],
-        }
-    )
+    adata.uns["df"] = pl.DataFrame({
+        "a": [1, 2, 3],
+        "b": ["one", "two", "three"],
+    })
     output = h5ad(tmp_path)
     adata.write(output, backend=backend)
     read(output, backend=backend).close()
@@ -176,9 +174,9 @@ def test_nullable(tmp_path):
     assert math.isnan(adata.X[:][0, 0])
     assert math.isinf(adata.X[:][0, 1])
 
-    adata.uns["df"] = pd.DataFrame(
-        {"test": pd.Series(["a", "b", np.nan, "a"], dtype="category")}
-    )
+    adata.uns["df"] = pd.DataFrame({
+        "test": pd.Series(["a", "b", np.nan, "a"], dtype="category")
+    })
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
