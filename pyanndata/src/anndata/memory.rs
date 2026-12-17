@@ -131,23 +131,6 @@ impl<'py> PyAnnData<'py> {
 
         Ok(adata)
     }
-
-    pub fn get_x(&self) -> ArrayElem<'py> {
-        self.x()
-    }
-
-    pub fn take_x_py(&self) -> Result<Option<PyArrayData>> {
-        AnnDataOp::take_x::<ArrayData>(self).map(|x| x.map(Into::into))
-    }
-
-    pub fn set_x_py(&self, data: Option<PyArrayData>) -> Result<()> {
-        if let Some(d) = data {
-            self.set_x(d)?;
-        } else {
-            self.del_x()?;
-        }
-        Ok(())
-    }
 }
 
 impl<'py> AnnDataOp for PyAnnData<'py> {
@@ -163,14 +146,6 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
 
     fn x(&self) -> Self::X {
         ArrayElem(self.0.getattr("X").unwrap())
-    }
-
-    fn take_x<D>(&self) -> Result<Option<D>>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.x().take()
     }
 
     fn set_x_from_iter<I, D>(&self, iter: I) -> Result<()>
@@ -688,21 +663,6 @@ impl ArrayElemOp for ArrayElem<'_> {
     {
         let data: Option<ArrayData> = self.0.extract::<Option<PyArrayData>>()?.map(Into::into);
         data.map(|x| x.try_into().map_err(Into::into)).transpose()
-    }
-
-    fn take<D>(&self) -> Result<Option<D>>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        let res = self.get()?;
-        if res.is_some() {
-            // Since this is a reference to an element in an AnnData object,
-            // we should probably clear it from the AnnData object if we want "take" semantics.
-            // However, ArrayElem doesn't have a direct reference back to the container attribute name.
-            // For now, we'll just return the data, which is already owned by the Rust side after get().
-        }
-        Ok(res)
     }
 
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>

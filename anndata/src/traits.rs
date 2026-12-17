@@ -1162,10 +1162,14 @@ pub trait ArrayElemOp {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     /// Takes the array data, moving it out of the cache if present.
+    /// Defaults to [`get`](Self::get) for elements without a cache.
     fn take<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.get()
+    }
 
     /// Gets a slice of the array data.
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
@@ -1325,14 +1329,6 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.data()
-    }
-
-    fn take<D>(&self) -> Result<Option<D>>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.get()
     }
 
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>

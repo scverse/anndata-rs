@@ -6,7 +6,6 @@ use anndata::{
 use anyhow::{Context, Result, bail};
 use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, SliceInfoElem};
 use object_store::ObjectStore;
-use once_cell::sync::Lazy;
 use std::{
     borrow::Cow,
     num::NonZeroU64,
@@ -105,7 +104,7 @@ impl Backend for Zarr {
     }
 }
 
-static RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
+static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

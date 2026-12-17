@@ -121,62 +121,6 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
     }
 }
 
-/// select rows of csr_matrix, or columns of csc_matrix
-/// - major_indices: row_indices/col_indices of csr/csc matrix
-/// - offset: indptr
-#[allow(dead_code)]
-pub(crate) fn cs_major_index<I, Ix, Iptr, T>(
-    major_indices: I,
-    offsets: &[Iptr],
-    indices: &[Ix],
-    data: &[T],
-) -> (Vec<Iptr>, Vec<Ix>, Vec<T>)
-where
-    I: Iterator<Item = usize>,
-    Ix: Clone,
-    Iptr: Integer + ToPrimitive + FromPrimitive + Clone,
-    T: Clone,
-{
-    let mut new_offsets = vec![Iptr::zero()];
-    let mut new_indices = Vec::new();
-    let mut new_data = Vec::new();
-    let mut nnz = 0;
-    major_indices.for_each(|major| {
-        let start = offsets[major].to_usize().unwrap();
-        let end = offsets[major + 1].to_usize().unwrap();
-        nnz += end - start;
-        new_offsets.push(Iptr::from_usize(nnz).unwrap());
-        new_indices.extend_from_slice(&indices[start..end]);
-        new_data.extend_from_slice(&data[start..end]);
-    });
-    (new_offsets, new_indices, new_data)
-}
-
-/// slicing rows of csr_matrix, or columns of csc_matrix
-/// - start, end: slice bound of row_indices/col_indices of csr/csc matrix
-/// - offset: indptr
-#[allow(dead_code)]
-pub(crate) fn cs_major_slice<'a, Ix, Iptr, T>(
-    start: usize,
-    end: usize,
-    offsets: &'a [Iptr],
-    indices: &'a [Ix],
-    data: &'a [T],
-) -> (Vec<Iptr>, &'a [Ix], &'a [T])
-where
-    Ix: Clone,
-    Iptr: Integer + ToPrimitive + FromPrimitive + Clone,
-{
-    let i = offsets[start].to_usize().unwrap();
-    let j = offsets[end].to_usize().unwrap();
-    let offset_i = offsets[start].clone();
-    let new_offsets = offsets[start..end + 1]
-        .iter()
-        .map(|x| x.clone() - offset_i.clone())
-        .collect();
-    (new_offsets, &indices[i..j], &data[i..j])
-}
-
 /// row and column indexing of csr_matrix
 /// - major_idx: row_idx of csr_matrix, col_idx of csc_matrix
 /// - minor_idx: col_idx of csr_matrix, row_idx of csc_matrix
@@ -317,71 +261,6 @@ where
         *i_offset = offset.clone();
         offset = offset + count;
     }
-}
-
-/// Sort the indices of the given lane.
-///
-/// The indices and values in `minor_idx` and `values` are sorted according to the
-/// minor indices and stored in `minor_idx_result` and `values_result` respectively.
-///
-/// All input slices are expected to be of the same length. The contents of mutable slices
-/// can be arbitrary, as they are anyway overwritten.
-#[allow(dead_code)]
-pub(crate) fn sort_lane<Ix, T: Clone>(
-    minor_idx_result: &mut [Ix],
-    values_result: &mut [T],
-    minor_idx: &[Ix],
-    values: &[T],
-    workspace: &mut [usize],
-) where
-    Ix: Integer + ToPrimitive + Clone,
-{
-    assert_eq!(minor_idx_result.len(), values_result.len());
-    assert_eq!(values_result.len(), minor_idx.len());
-    assert_eq!(minor_idx.len(), values.len());
-    assert_eq!(values.len(), workspace.len());
-
-    let permutation = workspace;
-    compute_sort_permutation(permutation, minor_idx);
-
-    apply_permutation(minor_idx_result, minor_idx, permutation);
-    apply_permutation(values_result, values, permutation);
-}
-
-// Helper functions for sparse matrix computations.
-
-/// permutes entries of in_slice according to permutation slice and puts them to out_slice
-#[inline]
-#[allow(dead_code)]
-pub(crate) fn apply_permutation<T: Clone>(
-    out_slice: &mut [T],
-    in_slice: &[T],
-    permutation: &[usize],
-) {
-    assert_eq!(out_slice.len(), in_slice.len());
-    assert_eq!(out_slice.len(), permutation.len());
-    for (out_element, old_pos) in out_slice.iter_mut().zip(permutation) {
-        *out_element = in_slice[*old_pos].clone();
-    }
-}
-
-/// computes permutation by using provided indices as keys
-#[inline]
-#[allow(dead_code)]
-pub(crate) fn compute_sort_permutation<Ix>(permutation: &mut [usize], indices: &[Ix])
-where
-    Ix: ToPrimitive,
-{
-    assert_eq!(permutation.len(), indices.len());
-    // Set permutation to identity
-    for (i, p) in permutation.iter_mut().enumerate() {
-        *p = i;
-    }
-
-    // Compute permutation needed to bring minor indices into sorted order
-    // Note: Using sort_unstable here avoids internal allocations, which is crucial since
-    // each lane might have a small number of elements
-    permutation.sort_unstable_by_key(|idx| indices[*idx].to_usize().unwrap());
 }
 
 pub fn from_csr_data<T>(

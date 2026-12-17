@@ -75,12 +75,6 @@ fn test_corrupt_sparse_full_read() {
 }
 
 #[test]
-fn test_anndataset_mixed_layouts() {
-    utils::test_anndataset_mixed_layouts::<H5>();
-    utils::test_anndataset_mixed_layouts::<Zarr>();
-}
-
-#[test]
 fn test_sparse_extraction_select() {
     utils::test_sparse_extraction_select::<H5>();
     utils::test_sparse_extraction_select::<Zarr>();

@@ -10,35 +10,9 @@ use std::time::Instant;
 use anndata::backend::{Compression, WriteConfig, set_default_write_config};
 use anndata::{AnnData, AnnDataOp, ArrayElemOp, Backend};
 use anndata_hdf5::H5;
+use anndata_test_utils::bench::{bench_param, make_csr};
 use sprs::CsMatI;
 use tempfile::tempdir;
-
-fn make_csr(rows: usize, cols: usize, per_row: usize) -> CsMatI<f32, i32, u64> {
-    let mut indptr = Vec::with_capacity(rows + 1);
-    let mut indices = Vec::with_capacity(rows * per_row);
-    let mut data = Vec::with_capacity(rows * per_row);
-    indptr.push(0);
-
-    let step = 7919usize;
-    for row in 0..rows {
-        let mut cols_for_row = (0..per_row)
-            .map(|k| ((row + k * step) % cols) as i32)
-            .collect::<Vec<_>>();
-        cols_for_row.sort_unstable();
-        cols_for_row.dedup();
-        data.extend((0..cols_for_row.len()).map(|k| k as f32));
-        indices.extend(cols_for_row);
-        indptr.push(indices.len() as u64);
-    }
-    CsMatI::new((rows, cols), indptr, indices, data)
-}
-
-fn bench_param(name: &str, default: usize) -> usize {
-    std::env::var(name)
-        .ok()
-        .and_then(|x| x.parse().ok())
-        .unwrap_or(default)
-}
 
 fn run_case(label: &str, compression: Option<Compression>, csr: &CsMatI<f32, i32, u64>) {
     let dir = tempdir().unwrap();
@@ -74,7 +48,7 @@ fn bench_h5ad_io() {
     let cols = bench_param("ANNDATA_BENCH_COLS", 10_000);
     let per_row = bench_param("ANNDATA_BENCH_PER_ROW", 500);
 
-    let csr = make_csr(rows, cols, per_row);
+    let csr = make_csr::<i32>(rows, cols, per_row);
     println!(
         "\n=== {rows}x{cols}, nnz={}, density={:.2}% ===",
         csr.nnz(),

@@ -41,11 +41,13 @@ def test_basic(x, tmp_path, backend):
     np.testing.assert_array_equal(x, adata.X[:])
     np.testing.assert_array_equal(x, adata.X[...])
 
-    adata.X = csr_matrix(x)
-    np.testing.assert_array_equal(x, adata.X[:].todense())
-
-    adata.X = csc_matrix(x)
-    np.testing.assert_array_equal(x, adata.X[:].todense())
+    for cls in (csr_matrix, csc_matrix):
+        expected = cls(x)
+        adata.X = expected
+        sparse = adata.X[:]
+        assert sparse.format == expected.format
+        assert sparse.dtype == x.dtype
+        np.testing.assert_array_equal(x, sparse.toarray())
 
     adata.layers["X1"] = x
     adata.layers["X2"] = csr_matrix(x)
@@ -155,24 +157,6 @@ def test_to_memory(tmp_path, backend):
     assert adata.n_vars == 3
     assert adata.obs_names.tolist() == ["a", "b"]
     assert adata.var_names.tolist() == ["a", "b", "c"]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_sparse_roundtrip(tmp_path, backend):
-    x = np.array([[0, 1, 0], [2, 0, 3]], dtype=np.int64)
-    adata = AnnData(filename=h5ad(tmp_path), backend=backend)
-
-    adata.X = csr_matrix(x)
-    csr = adata.X[:]
-    assert csr.getformat() == "csr"
-    assert csr.dtype == x.dtype
-    np.testing.assert_array_equal(csr.toarray(), x)
-
-    adata.X = csc_matrix(x)
-    csc = adata.X[:]
-    assert csc.getformat() == "csc"
-    assert csc.dtype == x.dtype
-    np.testing.assert_array_equal(csc.toarray(), x)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

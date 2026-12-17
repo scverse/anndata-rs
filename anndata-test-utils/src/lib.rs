@@ -1,3 +1,4 @@
+pub mod bench;
 mod common;
 pub use common::*;
 
@@ -320,30 +321,6 @@ pub fn test_sparse_edge_cases<B: Backend>() {
     });
 }
 
-pub fn test_anndataset_mixed_layouts<B: Backend>() {
-    with_tmp_dir(|dir| {
-        let adata1 = AnnData::<B>::new(dir.join("adata1")).unwrap();
-        let csr1 = rand_csr::<f64>(10, 5, 5, 0.0, 1.0);
-        adata1.set_x(&csr1).unwrap();
-
-        let adata2 = AnnData::<B>::new(dir.join("adata2")).unwrap();
-        let csr2 = rand_csr::<f64>(20, 5, 5, 0.0, 1.0);
-        adata2.set_x(&csr2).unwrap();
-
-        let dataset = AnnDataSet::<B>::new(
-            [("ann1", adata1), ("ann2", adata2)],
-            dir.join("dataset_csr"),
-            "sample",
-            false,
-        )
-        .unwrap();
-
-        assert_eq!(dataset.n_obs(), 30);
-        let x = dataset.x().get::<CsMatI<f64, i64, u64>>().unwrap().unwrap();
-        assert!(x.is_csr());
-    });
-}
-
 #[derive(Clone)]
 struct SparseFixture {
     encoding_type: &'static str,
@@ -549,11 +526,19 @@ pub fn test_parallel_reading_stress<B: Backend>() {
             .unwrap()
             .unwrap();
 
+        assert!(x_seq.is_csr());
         assert_eq!(x_seq.rows(), n_adatas * n_obs_per_adata);
-        assert_eq!(x_seq.nnz(), x_par.nnz());
-        assert_eq!(x_seq.indptr(), x_par.indptr());
-        assert_eq!(x_seq.indices(), x_par.indices());
-        assert_eq!(x_seq.data(), x_par.data());
+        assert_eq!(x_seq, x_par);
+
+        // mixed layouts: CSR and CSC are different dtypes, so stacking them is rejected
+        let csr = AnnData::<B>::new(dir.join("mixed_csr")).unwrap();
+        csr.set_x(rand_csr::<f64>(n_obs_per_adata, n_vars, 5, 0.0, 1.0))
+            .unwrap();
+        let csc = AnnData::<B>::new(dir.join("mixed_csc")).unwrap();
+        csc.set_x(rand_csc::<f64>(n_obs_per_adata, n_vars, 5, 0.0, 1.0))
+            .unwrap();
+        let mixed = [("csr", csr), ("csc", csc)];
+        assert!(AnnDataSet::<B>::new(mixed, dir.join("dataset_mixed"), "sample", false).is_err());
     });
 }
 

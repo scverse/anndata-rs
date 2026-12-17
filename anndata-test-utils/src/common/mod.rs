@@ -4,16 +4,15 @@ use anndata::data::index::Interval;
 use anndata::data::{DataFrameIndex, SelectInfoElem};
 use anyhow::Result;
 use itertools::Itertools;
-use nalgebra::{ClosedAddAssign, Scalar};
 use ndarray::Array;
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::Uniform;
 use ndarray_rand::rand_distr::uniform::SampleUniform;
-use num::Zero;
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
 use rand::seq::IteratorRandom;
 use sprs::{CsMatI, TriMatI};
+use std::ops::Add;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
@@ -271,62 +270,36 @@ fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> {
     ]
 }
 
-/// Generate a random compressed sparse row matrix
-pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
+/// Generate a random matrix in triplet format with `nnz` distinct positions
+fn rand_coo<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> TriMatI<T, i64>
 where
-    T: Scalar + Zero + ClosedAddAssign + SampleUniform + PartialOrd,
+    T: Clone + SampleUniform,
 {
     let mut rng = rand::rng();
     let values: Vec<T> = Array::random((nnz,), Uniform::new(low, high).unwrap()).to_vec();
-    let (row_indices, col_indices): (Vec<usize>, Vec<usize>) = (0..nrow)
+    let (row_indices, col_indices) = (0..nrow)
         .cartesian_product(0..ncol)
         .choose_multiple(&mut rng, nnz)
         .into_iter()
+        .map(|(r, c)| (r as i64, c as i64))
         .unzip();
-    let row_indices = row_indices.into_iter().map(|x| x as i64).collect();
-    let col_indices = col_indices.into_iter().map(|x| x as i64).collect();
-    let coo = TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values);
-    let csr = coo.to_csr();
-    CsMatI::new(
-        csr.shape(),
-        csr.indptr()
-            .as_slice()
-            .unwrap()
-            .iter()
-            .map(|&x: &usize| x as u64)
-            .collect(),
-        csr.indices().to_vec(),
-        csr.data().to_vec(),
-    )
+    TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values)
+}
+
+/// Generate a random compressed sparse row matrix
+pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
+where
+    T: Clone + Add<Output = T> + SampleUniform,
+{
+    rand_coo(nrow, ncol, nnz, low, high).to_csr()
 }
 
 /// Generate a random compressed sparse column matrix
 pub fn rand_csc<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
 where
-    T: Scalar + Zero + ClosedAddAssign + SampleUniform + PartialOrd,
+    T: Clone + Add<Output = T> + SampleUniform,
 {
-    let mut rng = rand::rng();
-    let values: Vec<T> = Array::random((nnz,), Uniform::new(low, high).unwrap()).to_vec();
-    let (row_indices, col_indices): (Vec<usize>, Vec<usize>) = (0..nrow)
-        .cartesian_product(0..ncol)
-        .choose_multiple(&mut rng, nnz)
-        .into_iter()
-        .unzip();
-    let row_indices = row_indices.into_iter().map(|x| x as i64).collect();
-    let col_indices = col_indices.into_iter().map(|x| x as i64).collect();
-    let coo = TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values);
-    let csc = coo.to_csc();
-    CsMatI::new_csc(
-        csc.shape(),
-        csc.indptr()
-            .as_slice()
-            .unwrap()
-            .iter()
-            .map(|&x: &usize| x as u64)
-            .collect(),
-        csc.indices().to_vec(),
-        csc.data().to_vec(),
-    )
+    rand_coo(nrow, ncol, nnz, low, high).to_csc()
 }
 
 pub fn select_strat(n: usize) -> BoxedStrategy<SelectInfoElem> {

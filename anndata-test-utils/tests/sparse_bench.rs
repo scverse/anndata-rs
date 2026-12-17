@@ -1,358 +1,163 @@
-use std::hint::black_box;
-use std::time::Instant;
-
-use anndata::backend::{AttributeOp, DatasetOp, GroupOp};
+//! Manual benchmarks for sparse full reads.
+//!
+//! Run with:
+//! ```text
+//! cargo test --release -p anndata-test-utils --test sparse_bench -- --ignored --nocapture
+//! ```
+//! The `pbmc_5k` benchmarks read `data/pbmc_5k.{h5ad,zarr}` or the files named by
+//! `ANNDATA_BENCH_H5AD` / `ANNDATA_BENCH_ZARR`.
+use anndata::backend::{AttributeOp, BackendData, DatasetOp, GroupOp};
 use anndata::{AnnData, AnnDataOp, ArrayData, ArrayElemOp, Backend, HasShape};
 use anndata_hdf5::H5;
+use anndata_test_utils::bench::{bench_param, make_csr, time_it};
 use anndata_zarr::Zarr;
 use ndarray::Ix1;
 use sprs::{CompressedStorage, CsMatI};
 use tempfile::tempdir;
 
-fn make_csr(rows: usize, cols: usize, per_row: usize) -> CsMatI<f32, i64, u64> {
-    let nnz = rows * per_row;
-    let mut indptr = Vec::with_capacity(rows + 1);
-    let mut indices = Vec::with_capacity(nnz);
-    let mut data = Vec::with_capacity(nnz);
-    indptr.push(0);
-
-    // Deterministic, sorted, duplicate-free row pattern without RNG overhead.
-    let step = 7919usize;
-    for row in 0..rows {
-        let mut cols_for_row = (0..per_row)
-            .map(|k| ((row + k * step) % cols) as i64)
-            .collect::<Vec<_>>();
-        cols_for_row.sort_unstable();
-        indices.extend(cols_for_row);
-        data.extend((0..per_row).map(|k| k as f32));
-        indptr.push(indices.len() as u64);
-    }
-
-    CsMatI::new((rows, cols), indptr, indices, data)
-}
-
-fn bench_param(name: &str, default: usize) -> usize {
-    std::env::var(name)
-        .ok()
-        .and_then(|x| x.parse().ok())
-        .unwrap_or(default)
-}
-
-fn bench_full_read<B: Backend>(label: &str) {
+#[test]
+#[ignore = "manual sparse full-read benchmark"]
+fn bench_sparse_full_read_zarr() {
     let dir = tempdir().unwrap();
-    let file = dir.path().join(label);
+    let file = dir.path().join("sparse-full-read.zarr");
     let rows = bench_param("ANNDATA_BENCH_ROWS", 100_000);
     let cols = bench_param("ANNDATA_BENCH_COLS", 20_000);
     let per_row = bench_param("ANNDATA_BENCH_PER_ROW", 64);
     let repeats = bench_param("ANNDATA_BENCH_REPEATS", 5);
 
-    let csr = make_csr(rows, cols, per_row);
-    let adata = AnnData::<B>::new(&file).unwrap();
+    let csr = make_csr::<i64>(rows, cols, per_row);
+    let adata = AnnData::<Zarr>::new(&file).unwrap();
     adata.set_x(&csr).unwrap();
     adata.close().unwrap();
 
-    let adata = AnnData::<B>::open(B::open(&file).unwrap()).unwrap();
-
-    // Warmup: populate backend/file-system caches outside measured loop.
-    let warmup = adata.x().get::<CsMatI<f32, i64, u64>>().unwrap().unwrap();
-    black_box(warmup.nnz());
-
-    let start = Instant::now();
-    let mut total_nnz = 0usize;
-    for _ in 0..repeats {
-        let mat = adata.x().get::<CsMatI<f32, i64, u64>>().unwrap().unwrap();
-        total_nnz += black_box(mat.nnz());
-    }
-    let elapsed = start.elapsed();
-    let avg = elapsed / repeats as u32;
+    let adata = AnnData::<Zarr>::open(Zarr::open(&file).unwrap()).unwrap();
+    println!("\n=== {rows}x{cols}, nnz={} ===", csr.nnz());
+    let avg = time_it("full read CsMatI<f32,i64,u64>", repeats, || {
+        adata.x().get::<CsMatI<f32, i64, u64>>().unwrap().unwrap()
+    });
     let bytes_per_read = std::mem::size_of_val(csr.data())
         + std::mem::size_of_val(csr.indices())
-        + std::mem::size_of_val(csr.indptr().as_slice().unwrap());
+        + std::mem::size_of_val(csr.indptr().raw_storage());
     let mib_per_read = bytes_per_read as f64 / (1024.0 * 1024.0);
-    let throughput_mib_s = (mib_per_read * repeats as f64) / elapsed.as_secs_f64();
-
-    eprintln!(
-        "{label}: shape={rows}x{cols}, nnz={}, payload={mib_per_read:.2} MiB/read, repeats={repeats}, avg={avg:?}, throughput={throughput_mib_s:.2} MiB/s, total_nnz={total_nnz}",
-        csr.nnz(),
+    println!(
+        "payload {mib_per_read:.2} MiB/read, throughput {:.2} MiB/s",
+        mib_per_read / avg.as_secs_f64()
     );
 }
 
-#[test]
-#[ignore = "manual sparse full-read benchmark"]
-fn bench_sparse_full_read_zarr() {
-    bench_full_read::<Zarr>("sparse-full-read.zarr");
+/// Full reads of a real dataset, as `ArrayData` and as a concrete `CsMatI`.
+fn bench_real<B: Backend>(path_var: &str, default_path: &str) {
+    let path = std::env::var(path_var).unwrap_or_else(|_| default_path.to_string());
+    let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
+    let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
+
+    println!(
+        "\n=== {path} ({}): dtype={:?}, shape={:?} ===",
+        B::NAME,
+        adata.x().dtype(),
+        adata.x().shape()
+    );
+    time_it("ArrayData", repeats, || {
+        adata.x().get::<ArrayData>().unwrap().unwrap().shape()
+    });
+    time_it("CsMatI<i64,i32,u64>", repeats, || {
+        adata
+            .x()
+            .get::<CsMatI<i64, i32, u64>>()
+            .unwrap()
+            .unwrap()
+            .nnz()
+    });
 }
 
 #[test]
 #[ignore = "manual real-world sparse full-read benchmark"]
 fn bench_real_pbmc_5k_h5() {
-    let path =
-        std::env::var("ANNDATA_BENCH_H5AD").unwrap_or_else(|_| "data/pbmc_5k.h5ad".to_string());
-    let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
-    let adata = AnnData::<H5>::open(H5::open(&path).unwrap()).unwrap();
-
-    eprintln!(
-        "pbmc_5k: path={path}, dtype={:?}, shape={:?}",
-        adata.x().dtype(),
-        adata.x().shape()
-    );
-
-    let warmup = adata.x().get::<ArrayData>().unwrap().unwrap();
-    black_box(warmup.shape());
-
-    let start = Instant::now();
-    let mut total_cells = 0usize;
-    for _ in 0..repeats {
-        let x = adata.x().get::<ArrayData>().unwrap().unwrap();
-        let shape = black_box(x.shape());
-        total_cells += shape.as_ref().iter().product::<usize>();
-    }
-    let elapsed = start.elapsed();
-    let avg = elapsed / repeats as u32;
-    eprintln!("pbmc_5k ArrayData: repeats={repeats}, avg={avg:?}, total_cells={total_cells}");
-
-    let warmup = adata.x().get::<CsMatI<i64, i32, u64>>().unwrap().unwrap();
-    black_box(warmup.nnz());
-
-    let start = Instant::now();
-    let mut total_nnz = 0usize;
-    for _ in 0..repeats {
-        let x = adata.x().get::<CsMatI<i64, i32, u64>>().unwrap().unwrap();
-        total_nnz += black_box(x.nnz());
-    }
-    let elapsed = start.elapsed();
-    let avg = elapsed / repeats as u32;
-    eprintln!("pbmc_5k CsMatI<i64,i32,u64>: repeats={repeats}, avg={avg:?}, total_nnz={total_nnz}");
+    bench_real::<H5>("ANNDATA_BENCH_H5AD", "data/pbmc_5k.h5ad");
 }
 
 #[test]
 #[ignore = "manual real-world sparse Zarr full-read benchmark"]
 fn bench_real_pbmc_5k_zarr() {
-    let path =
-        std::env::var("ANNDATA_BENCH_ZARR").unwrap_or_else(|_| "data/pbmc_5k.zarr".to_string());
+    bench_real::<Zarr>("ANNDATA_BENCH_ZARR", "data/pbmc_5k.zarr");
+}
+
+/// Raw backend reads of the three CSC arrays, sequentially and with rayon.
+///
+/// `P` is the `indptr` type to read: Zarr can only read the stored type, HDF5 converts.
+/// Returns the opened datasets and shape for further measurements.
+fn bench_raw_parts<B: Backend, P: BackendData>(
+    path_var: &str,
+    default_path: &str,
+) -> (B::Dataset, B::Dataset, B::Dataset, Vec<u64>, usize) {
+    let path = std::env::var(path_var).unwrap_or_else(|_| default_path.to_string());
     let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
-    let adata = AnnData::<Zarr>::open(Zarr::open(&path).unwrap()).unwrap();
+    let group = B::open(&path).unwrap().open_group("X").unwrap();
+    let shape: Vec<u64> = group.get_attr("shape").unwrap();
+    let data_ds = group.open_dataset("data").unwrap();
+    let indices_ds = group.open_dataset("indices").unwrap();
+    let indptr_ds = group.open_dataset("indptr").unwrap();
 
-    eprintln!(
-        "pbmc_5k_zarr: path={path}, dtype={:?}, shape={:?}",
-        adata.x().dtype(),
-        adata.x().shape()
+    println!(
+        "\n=== {path} ({}) raw parts: shape={shape:?}, data={:?}, indices={:?}, indptr={:?} ===",
+        B::NAME,
+        data_ds.shape(),
+        indices_ds.shape(),
+        indptr_ds.shape()
     );
-
-    let warmup = adata.x().get::<ArrayData>().unwrap().unwrap();
-    black_box(warmup.shape());
-
-    let start = Instant::now();
-    let mut total_cells = 0usize;
-    for _ in 0..repeats {
-        let x = adata.x().get::<ArrayData>().unwrap().unwrap();
-        let shape = black_box(x.shape());
-        total_cells += shape.as_ref().iter().product::<usize>();
-    }
-    let elapsed = start.elapsed();
-    let avg = elapsed / repeats as u32;
-    eprintln!("pbmc_5k_zarr ArrayData: repeats={repeats}, avg={avg:?}, total_cells={total_cells}");
-
-    let warmup = adata.x().get::<CsMatI<i64, i32, u64>>().unwrap().unwrap();
-    black_box(warmup.nnz());
-
-    let start = Instant::now();
-    let mut total_nnz = 0usize;
-    for _ in 0..repeats {
-        let x = adata.x().get::<CsMatI<i64, i32, u64>>().unwrap().unwrap();
-        total_nnz += black_box(x.nnz());
-    }
-    let elapsed = start.elapsed();
-    let avg = elapsed / repeats as u32;
-    eprintln!(
-        "pbmc_5k_zarr CsMatI<i64,i32,u64>: repeats={repeats}, avg={avg:?}, total_nnz={total_nnz}"
-    );
+    time_it("read_array sequential", repeats, || {
+        let data = data_ds.read_array::<i64, Ix1>().unwrap();
+        let indices = indices_ds.read_array::<i32, Ix1>().unwrap();
+        let indptr = indptr_ds.read_array::<P, Ix1>().unwrap();
+        data.len() + indices.len() + indptr.len()
+    });
+    time_it("read_array rayon", repeats, || {
+        let (data, (indptr, indices)) = rayon::join(
+            || data_ds.read_array::<i64, Ix1>().unwrap(),
+            || {
+                rayon::join(
+                    || indptr_ds.read_array::<P, Ix1>().unwrap(),
+                    || indices_ds.read_array::<i32, Ix1>().unwrap(),
+                )
+            },
+        );
+        data.len() + indices.len() + indptr.len()
+    });
+    (data_ds, indices_ds, indptr_ds, shape, repeats)
 }
 
 #[test]
 #[ignore = "manual real-world sparse Zarr raw-read benchmark"]
 fn bench_real_pbmc_5k_zarr_raw_parts() {
-    let path =
-        std::env::var("ANNDATA_BENCH_ZARR").unwrap_or_else(|_| "data/pbmc_5k.zarr".to_string());
-    let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
-    let store = Zarr::open(&path).unwrap();
-    let group = store.open_group("X").unwrap();
-    let shape: Vec<u64> = group.get_attr("shape").unwrap();
-    let data_ds = group.open_dataset("data").unwrap();
-    let indices_ds = group.open_dataset("indices").unwrap();
-    let indptr_ds = group.open_dataset("indptr").unwrap();
-
-    eprintln!(
-        "pbmc_5k_zarr raw parts: path={path}, shape={shape:?}, data_shape={:?}, indices_shape={:?}, indptr_shape={:?}",
-        data_ds.shape(),
-        indices_ds.shape(),
-        indptr_ds.shape()
-    );
-
-    let warmup_data = data_ds.read_array::<i64, Ix1>().unwrap();
-    let warmup_indices = indices_ds.read_array::<i32, Ix1>().unwrap();
-    let warmup_indptr = indptr_ds.read_array::<i32, Ix1>().unwrap();
-    black_box((warmup_data.len(), warmup_indices.len(), warmup_indptr.len()));
-
-    let start = Instant::now();
-    let mut total_len = 0usize;
-    for _ in 0..repeats {
-        let data = data_ds.read_array::<i64, Ix1>().unwrap();
-        let indices = indices_ds.read_array::<i32, Ix1>().unwrap();
-        let indptr = indptr_ds.read_array::<i32, Ix1>().unwrap();
-        total_len += black_box(data.len() + indices.len() + indptr.len());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k_zarr backend read_array sequential: repeats={repeats}, avg={:?}, total_len={total_len}",
-        elapsed / repeats as u32
-    );
-
-    let start = Instant::now();
-    let mut total_len = 0usize;
-    for _ in 0..repeats {
-        let (data, (indptr, indices)) = rayon::join(
-            || data_ds.read_array::<i64, Ix1>().unwrap(),
-            || {
-                rayon::join(
-                    || indptr_ds.read_array::<i32, Ix1>().unwrap(),
-                    || indices_ds.read_array::<i32, Ix1>().unwrap(),
-                )
-            },
-        );
-        total_len += black_box(data.len() + indices.len() + indptr.len());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k_zarr backend read_array rayon: repeats={repeats}, avg={:?}, total_len={total_len}",
-        elapsed / repeats as u32
-    );
+    bench_raw_parts::<Zarr, i32>("ANNDATA_BENCH_ZARR", "data/pbmc_5k.zarr");
 }
 
 #[test]
 #[ignore = "manual real-world sparse HDF5 raw-read benchmark"]
 fn bench_real_pbmc_5k_h5_raw_parts() {
-    let path =
-        std::env::var("ANNDATA_BENCH_H5AD").unwrap_or_else(|_| "data/pbmc_5k.h5ad".to_string());
-    let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
-    let file = H5::open(&path).unwrap();
-    let group = file.open_group("X").unwrap();
-    let shape: Vec<u64> = group.get_attr("shape").unwrap();
-    let data_ds = group.open_dataset("data").unwrap();
-    let indices_ds = group.open_dataset("indices").unwrap();
-    let indptr_ds = group.open_dataset("indptr").unwrap();
-
-    eprintln!(
-        "pbmc_5k raw parts: path={path}, shape={shape:?}, data_shape={:?}, indices_shape={:?}, indptr_shape={:?}",
-        data_ds.shape(),
-        indices_ds.shape(),
-        indptr_ds.shape()
-    );
-
-    let warmup_data = data_ds.read_array::<i64, Ix1>().unwrap();
-    let warmup_indices = indices_ds.read_array::<i32, Ix1>().unwrap();
-    let warmup_indptr = indptr_ds.read_array::<u64, Ix1>().unwrap();
-    black_box((warmup_data.len(), warmup_indices.len(), warmup_indptr.len()));
-
-    let start = Instant::now();
-    let mut total_len = 0usize;
-    for _ in 0..repeats {
+    let (data_ds, indices_ds, indptr_ds, shape, repeats) =
+        bench_raw_parts::<H5, u64>("ANNDATA_BENCH_H5AD", "data/pbmc_5k.h5ad");
+    let shape = (shape[0] as usize, shape[1] as usize);
+    let read_parts = || {
         let data = data_ds.read_array::<i64, Ix1>().unwrap();
         let indices = indices_ds.read_array::<i32, Ix1>().unwrap();
         let indptr = indptr_ds.read_array::<u64, Ix1>().unwrap();
-        total_len += black_box(data.len() + indices.len() + indptr.len());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k backend read_array sequential: repeats={repeats}, avg={:?}, total_len={total_len}",
-        elapsed / repeats as u32
-    );
-
-    let start = Instant::now();
-    let mut total_len = 0usize;
-    for _ in 0..repeats {
-        let (data, (indptr, indices)) = rayon::join(
-            || data_ds.read_array::<i64, Ix1>().unwrap(),
-            || {
-                rayon::join(
-                    || indptr_ds.read_array::<u64, Ix1>().unwrap(),
-                    || indices_ds.read_array::<i32, Ix1>().unwrap(),
-                )
-            },
-        );
-        total_len += black_box(data.len() + indices.len() + indptr.len());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k backend read_array rayon: repeats={repeats}, avg={:?}, total_len={total_len}",
-        elapsed / repeats as u32
-    );
-
-    let start = Instant::now();
-    let mut total_nnz = 0usize;
-    for _ in 0..repeats {
-        let data = data_ds
-            .read_array::<i64, Ix1>()
-            .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let indices = indices_ds
-            .read_array::<i32, Ix1>()
-            .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let indptr = indptr_ds
-            .read_array::<u64, Ix1>()
-            .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let mat = CsMatI::try_new_csc(
-            (shape[0] as usize, shape[1] as usize),
-            indptr,
-            indices,
-            data,
+        (
+            indptr.into_raw_vec_and_offset().0,
+            indices.into_raw_vec_and_offset().0,
+            data.into_raw_vec_and_offset().0,
         )
-        .unwrap();
-        total_nnz += black_box(mat.nnz());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k sequential read_array + try_new_csc: repeats={repeats}, avg={:?}, total_nnz={total_nnz}",
-        elapsed / repeats as u32
-    );
+    };
 
-    let start = Instant::now();
-    let mut total_nnz = 0usize;
-    for _ in 0..repeats {
-        let data = data_ds
-            .read_array::<i64, Ix1>()
+    time_it("read_array + try_new_csc", repeats, || {
+        let (indptr, indices, data) = read_parts();
+        CsMatI::try_new_csc(shape, indptr, indices, data)
             .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let indices = indices_ds
-            .read_array::<i32, Ix1>()
-            .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let indptr = indptr_ds
-            .read_array::<u64, Ix1>()
-            .unwrap()
-            .into_raw_vec_and_offset()
-            .0;
-        let mat = unsafe {
-            CsMatI::new_unchecked(
-                CompressedStorage::CSC,
-                (shape[0] as usize, shape[1] as usize),
-                indptr,
-                indices,
-                data,
-            )
-        };
-        total_nnz += black_box(mat.nnz());
-    }
-    let elapsed = start.elapsed();
-    eprintln!(
-        "pbmc_5k sequential read_array + new_unchecked: repeats={repeats}, avg={:?}, total_nnz={total_nnz}",
-        elapsed / repeats as u32
-    );
+            .nnz()
+    });
+    time_it("read_array + new_unchecked", repeats, || {
+        let (indptr, indices, data) = read_parts();
+        // SAFETY: measurement only; the file is assumed to be a valid CSC matrix
+        unsafe { CsMatI::new_unchecked(CompressedStorage::CSC, shape, indptr, indices, data) }.nnz()
+    });
 }
