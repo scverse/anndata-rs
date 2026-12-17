@@ -41,6 +41,8 @@ permutation = "0.4"
 sprs = "0.11.4"
 
 [dev-dependencies]
+anndata-hdf5.workspace = true  # for the doctests in lib.rs
+anndata-zarr.workspace = true
 proptest = "1"
 
 [lints]

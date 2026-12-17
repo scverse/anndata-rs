@@ -46,7 +46,7 @@ let subset = adata.x().slice::<ArrayData, _>(&[
 ])?;
 ```
 
-For detailed Rust examples on cloud storage, subsetting, and memory-efficient loading, see the [Usage Guide](USAGE.md).
+For detailed Rust examples on cloud storage, subsetting, and memory-efficient loading, see the [crate documentation](https://docs.rs/anndata).
 
 ## Quick start: Python
 
@@ -94,9 +94,8 @@ pip install .
 
 ## Documentation
 
-- [Usage Guide](USAGE.md)
 - [Python docs](https://anndata-rs.readthedocs.io/)
-- [API Reference](https://docs.rs/anndata)
+- [Rust docs](https://docs.rs/anndata)
 - [AnnData specification](https://anndata.readthedocs.io/)
 
 ## License
