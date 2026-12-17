@@ -9,11 +9,13 @@ members = [
 ]
 resolver = "2"
 
+# Only for dev-dependencies: published crates need versioned deps, so members declare those themselves
 [workspace.dependencies]
-anndata = { path = "anndata" }
 anndata-hdf5 = { path = "anndata-hdf5" }
-pyanndata = { path = "pyanndata" }
 anndata-zarr = { path = "anndata-zarr" }
+
+[workspace.lints.cargo]
+default = "deny"
 
 [workspace.lints.clippy]
 # TODO: replace these with `pedantic`
