@@ -1,4 +1,4 @@
-use crate::backend::{Backend, DataContainer, DataType, GroupOp, iter_containers};
+use crate::backend::{Backend, DataContainer, DataType, GroupOp, read_containers};
 use crate::data::{Data, Readable, Writable};
 
 use anyhow::Result;
@@ -42,10 +42,8 @@ impl Element for Mapping {
 
 impl Readable for Mapping {
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
-        let data: Result<_> = iter_containers::<B>(container.as_group()?)
-            .map(|(k, v)| Ok((k.to_owned(), Data::read(&v)?)))
-            .collect();
-        Ok(Mapping(data?))
+        let data = read_containers::<B, _>(container.as_group()?, |v| Data::read(&v))?;
+        Ok(Mapping(data))
     }
 }
 

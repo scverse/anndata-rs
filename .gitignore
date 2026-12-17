@@ -1,18 +1,16 @@
-target
-Cargo.lock
+/target/
+/.venv/
+/*.lock
 
-.hypothesis
-.pytest_cache
+.hypothesis/
+.*cache/
+__pycache__/
 
-build
-_build
-_autosummary
+/python/docs/_build/
+/python/docs/_autosummary/
 
 *.h5ad
 *.h5
 !**/tests/data/*.h5ad
 
-.vscode
-
-*.egg-info
-__pycache__
+/.vscode/

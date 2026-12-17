@@ -40,12 +40,12 @@ impl FromPyObject<'_, '_> for PyArrayData {
             Ok(ArrayData::from(array::to_array(&ob)?).into())
         } else if isinstance_of_csr(&ob)? {
             if ob.getattr("has_canonical_format")?.extract()? {
-                Ok(ArrayData::from(array::to_csr(&ob)?).into())
+                Ok(ArrayData::from(array::to_sparse(&ob, true)?).into())
             } else {
                 Ok(ArrayData::from(array::to_csr_noncanonical(&ob)?).into())
             }
         } else if isinstance_of_csc(&ob)? {
-            Ok(ArrayData::from(array::to_csc(&ob)?).into())
+            Ok(ArrayData::from(array::to_sparse(&ob, false)?).into())
         } else if isinstance_of_pandas(&ob)? {
             let ob = ob
                 .py()
@@ -70,8 +70,7 @@ impl<'py> IntoPyObject<'py> for PyArrayData {
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self.0 {
-            ArrayData::CscMatrix(csc) => array::csc_to_py(csc, py),
-            ArrayData::CsrMatrix(csr) => array::csr_to_py(csr, py),
+            ArrayData::CscMatrix(m) | ArrayData::CsrMatrix(m) => array::sparse_to_py(m, py),
             ArrayData::Array(arr) => array::arr_to_py(arr, py),
             ArrayData::CsrNonCanonical(csr) => array::csr_noncanonical_to_py(csr, py),
             ArrayData::DataFrame(df) => PyDataFrame(df).into_pyobject(py),

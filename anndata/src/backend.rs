@@ -8,6 +8,7 @@ use ndarray::{Array, CowArray, Dimension, Ix0, IxDyn, arr0};
 use serde::Deserialize;
 pub use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -328,14 +329,14 @@ impl<B: Backend> DataContainer<B> {
             "categorical" => DataType::Categorical,
             "string-array" => DataType::Array(ScalarType::String),
             "array" => DataType::Array(self.as_dataset()?.dtype()?),
-            "csc_matrix" => {
-                let ty = self.as_group()?.open_dataset("data")?.dtype()?;
-                DataType::CscMatrix(ty)
-            }
-            "csr_matrix" => {
-                let ty = self.as_group()?.open_dataset("data")?.dtype()?;
-                DataType::CsrMatrix(ty)
-            }
+            "csc_matrix" => DataType::CscMatrix {
+                dtype: self.as_group()?.open_dataset("data")?.dtype()?,
+                index_dtype: self.as_group()?.open_dataset("indices")?.dtype()?,
+            },
+            "csr_matrix" => DataType::CsrMatrix {
+                dtype: self.as_group()?.open_dataset("data")?.dtype()?,
+                index_dtype: self.as_group()?.open_dataset("indices")?.dtype()?,
+            },
             "dataframe" => DataType::DataFrame,
             "mapping" | "dict" => DataType::Mapping,
             "nullable-integer" | "nullable-boolean" => DataType::NullableArray,
@@ -359,11 +360,18 @@ impl<B: Backend> DataContainer<B> {
     }
 }
 
-pub fn iter_containers<B: Backend>(
+/// Open every child of `group` in parallel and convert it with `f`.
+pub fn read_containers<B: Backend, T: Send>(
     group: &B::Group,
-) -> impl Iterator<Item = (String, DataContainer<B>)> + '_ {
-    group.list().unwrap().into_iter().map(|x| {
-        let container = DataContainer::open(group, &x).unwrap();
-        (x, container)
-    })
+    f: impl Fn(DataContainer<B>) -> Result<T> + Sync + Send,
+) -> Result<HashMap<String, T>> {
+    use rayon::prelude::*;
+    group
+        .list()?
+        .into_par_iter()
+        .map(|k| {
+            let v = f(DataContainer::open(group, &k)?)?;
+            Ok((k, v))
+        })
+        .collect()
 }

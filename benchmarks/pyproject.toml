@@ -1,0 +1,28 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = [ "hatchling" ]
+
+[project]
+name = "anndata-rs-benchmarks"
+version = "0.0.0"
+description = "Native Python anndata/scipy reference numbers for the anndata-test-utils benchmarks."
+requires-python = ">=3.11,<3.14"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+  "anndata>=0.11",
+  "h5py>=3.11",
+  "numpy>=2,<3",
+  "pandas>=2.2,<3",
+  "scipy>=1.11",
+]
+scripts.bench-anndata = "anndata_rs_benchmarks.anndata_bench:main"
+scripts.bench-io = "anndata_rs_benchmarks.io_bench:main"
+scripts.bench-select = "anndata_rs_benchmarks.select_bench:main"
+
+[tool.hatch]
+build.targets.wheel.packages = [ "src/anndata_rs_benchmarks" ]

@@ -1,5 +1,9 @@
-use crate::data::{PyArrayData, PyData, isinstance_of_polars, isinstance_of_pyanndata};
+use crate::data::{
+    PyArrayData, PyData, isinstance_of_arr, isinstance_of_csc, isinstance_of_csr,
+    isinstance_of_polars, isinstance_of_pyanndata,
+};
 
+use anndata::backend::{DataType, ScalarType};
 use anndata::data::{ArrayChunk, DataFrameIndex, SelectInfoElem, Shape, Stackable};
 use anndata::{self, ArrayElemOp, ElemCollectionOp, Selectable};
 use anndata::{AnnDataOp, ArrayData, AxisArraysOp, Backend, Data, HasShape};
@@ -162,8 +166,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         let shape = data.shape();
         self.set_n_obs(shape[0])?;
         self.set_n_vars(shape[1])?;
-        let ob: ArrayData = data;
-        self.setattr("X", PyArrayData::from(ob))?;
+        self.setattr("X", PyArrayData::from(data))?;
         Ok(())
     }
 
@@ -602,13 +605,54 @@ impl ArrayElemOp for ArrayElem<'_> {
         self.0.is_none()
     }
 
-    fn dtype(&self) -> Option<anndata::backend::DataType> {
-        let dtype: Option<String> = self.0.getattr("dtype").unwrap().extract().unwrap();
-        panic!("{dtype:?}");
+    fn is_cached(&self) -> bool {
+        true
+    }
+
+    fn enable_cache(&self) {}
+    fn disable_cache(&self) {}
+
+    fn dtype(&self) -> Option<DataType> {
+        if self.is_none() {
+            return None;
+        }
+
+        let py_dtype = self.0.getattr("dtype").ok()?;
+        let ty_name = py_dtype.getattr("name").ok()?.extract::<String>().ok()?;
+        let scalar_type = match ty_name.as_str() {
+            "int8" => ScalarType::I8,
+            "int16" => ScalarType::I16,
+            "int32" => ScalarType::I32,
+            "int64" => ScalarType::I64,
+            "uint8" => ScalarType::U8,
+            "uint16" => ScalarType::U16,
+            "uint32" => ScalarType::U32,
+            "uint64" => ScalarType::U64,
+            "float32" => ScalarType::F32,
+            "float64" => ScalarType::F64,
+            "bool" => ScalarType::Bool,
+            _ => return None,
+        };
+
+        if isinstance_of_arr(&self.0).unwrap_or(false) {
+            Some(DataType::Array(scalar_type))
+        } else if isinstance_of_csr(&self.0).unwrap_or(false) {
+            Some(DataType::CsrMatrix {
+                dtype: scalar_type,
+                index_dtype: ScalarType::U64,
+            })
+        } else if isinstance_of_csc(&self.0).unwrap_or(false) {
+            Some(DataType::CscMatrix {
+                dtype: scalar_type,
+                index_dtype: ScalarType::U64,
+            })
+        } else {
+            None
+        }
     }
 
     fn shape(&self) -> Option<Shape> {
-        let shape: Vec<usize> = self.0.getattr("shape").unwrap().extract().unwrap();
+        let shape: Vec<usize> = self.0.getattr("shape").ok()?.extract().ok()?;
         Some(shape.into())
     }
 

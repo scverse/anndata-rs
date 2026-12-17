@@ -5,6 +5,7 @@ use anndata::{
 
 use anyhow::{Context, Result, bail};
 use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, SliceInfoElem};
+use object_store::ObjectStore;
 use std::{
     borrow::Cow,
     num::NonZeroU64,
@@ -12,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use std::{sync::Arc, vec};
+use url::Url;
 use zarrs::array::{
     ZARR_NAN_F32, ZARR_NAN_F64,
     codec::{SubchunkWriteOrder, bytes_to_bytes::zstd::ZstdCodec},
@@ -30,6 +32,10 @@ use zarrs::{
         data_type,
     },
     storage::StorePrefix,
+};
+use zarrs_object_store::AsyncObjectStore;
+use zarrs_storage::storage_adapter::async_to_sync::{
+    AsyncToSyncBlockOn, AsyncToSyncStorageAdapter,
 };
 
 /// The Zarr backend.
@@ -71,7 +77,7 @@ impl Backend for Zarr {
     type Dataset = ZarrDataset;
 
     fn new<P: AsRef<Path>>(path: P) -> Result<Self::Store> {
-        if path.as_ref().try_exists()? {
+        if !is_remote(path.as_ref()) && path.as_ref().try_exists()? {
             let metadata = std::fs::metadata(&path)?;
             if metadata.is_file() {
                 std::fs::remove_file(&path)?;
@@ -80,29 +86,63 @@ impl Backend for Zarr {
             }
         }
 
-        let inner = Arc::new(FilesystemStore::new(path.as_ref())?);
+        let store = ZarrStore::open(path)?;
         zarrs::group::GroupBuilder::new()
-            .build(inner.clone(), "/")?
+            .build(store.inner.clone(), "/")?
             .store_metadata()?;
-        Ok(ZarrStore {
-            path: path.as_ref().to_path_buf(),
-            inner,
-        })
+        Ok(store)
     }
 
     /// Opens a file as read-only, file must exist.
     fn open<P: AsRef<Path>>(path: P) -> Result<Self::Store> {
-        Ok(ZarrStore {
-            path: path.as_ref().to_path_buf(),
-            inner: Arc::new(FilesystemStore::new(path)?),
-        })
+        ZarrStore::open(path)
     }
 
     /// Opens a file as read/write, file must exist.
     fn open_rw<P: AsRef<Path>>(path: P) -> Result<Self::Store> {
-        Ok(ZarrStore {
-            path: path.as_ref().to_path_buf(),
-            inner: Arc::new(FilesystemStore::new(path)?),
+        ZarrStore::open(path)
+    }
+}
+
+static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to create tokio runtime")
+});
+
+struct TokioBlockOn;
+impl AsyncToSyncBlockOn for TokioBlockOn {
+    fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
+        RUNTIME.block_on(future)
+    }
+}
+
+fn is_remote(path: &Path) -> bool {
+    path.to_str().is_some_and(|p| {
+        ["s3://", "http://", "https://"]
+            .iter()
+            .any(|s| p.starts_with(s))
+    })
+}
+
+impl ZarrStore {
+    /// Open a local directory or a remote (`s3://`, `http(s)://`) store.
+    fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let path = path.as_ref();
+        let inner: Arc<dyn ReadableWritableListableStorageTraits> = if is_remote(path) {
+            let url = Url::parse(path.to_str().context("Invalid path")?)?;
+            let (store, prefix) = object_store::parse_url(&url)?;
+            let rooted_store: Arc<dyn ObjectStore> =
+                Arc::new(object_store::prefix::PrefixStore::new(store, prefix));
+            let async_store = Arc::new(AsyncObjectStore::new(rooted_store));
+            Arc::new(AsyncToSyncStorageAdapter::new(async_store, TokioBlockOn))
+        } else {
+            Arc::new(FilesystemStore::new(path)?)
+        };
+        Ok(Self {
+            inner,
+            path: path.to_path_buf(),
         })
     }
 }
@@ -127,7 +167,7 @@ impl GroupOp<Zarr> for ZarrStore {
         Ok(result
             .prefixes()
             .iter()
-            .map(|x| x.as_str().trim_end_matches("/").to_string())
+            .map(|x| x.as_str().trim_matches('/').to_string())
             .collect())
     }
 
@@ -489,7 +529,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
                         starts,
                         arr.shape().iter().map(|x| *x as u64).collect(),
                     )?,
-                    arr.to_owned(),
+                    arr.as_standard_layout().into_owned(),
                 )?;
             } else {
                 panic!("Not implemented");

@@ -1,21 +1,21 @@
 use anndata::*;
 
 use anndata::data::index::Interval;
-use anndata::data::{DataFrameIndex, SelectInfoElem, SelectInfoElemBounds};
+use anndata::data::{
+    DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem,
+    SelectInfoElemBounds,
+};
 use anyhow::Result;
 use itertools::Itertools;
-use nalgebra::base::DMatrix;
-use nalgebra::{ClosedAddAssign, Scalar};
-use nalgebra_sparse::{coo::CooMatrix, csc::CscMatrix, csr::CsrMatrix};
-use ndarray::{Array, Axis, Dimension, RemoveAxis};
+use ndarray::{Array, ArrayD, Axis};
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::Uniform;
 use ndarray_rand::rand_distr::uniform::SampleUniform;
-use num::Zero;
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
 use rand::seq::IteratorRandom;
-use std::ops::Deref;
+use sprs::{CsMatI, SpIndex, TriMatI};
+use std::ops::Add;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
@@ -185,87 +185,87 @@ pub fn csc_strat(num_rows: usize, num_cols: usize) -> impl Strategy<Value = Arra
 }
 
 fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> {
-    let s: Vec<_> = shape.iter().copied().rev().collect();
-    let s = &s[..];
+    let shape = shape.to_vec();
+    let s: Vec<_> = shape.clone().into_iter().rev().collect();
     prop_oneof![
-        Just(Array::random(shape, Uniform::new(0u8, 255u8).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(0u16, 255u16).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(0u32, 255u32).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(0u64, 255u64).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128i8, 127i8).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128i16, 127i16).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128i32, 127i32).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128i64, 127i64).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128f32, 127f32).unwrap()).into()),
-        Just(Array::random(shape, Uniform::new(-128f64, 127f64).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(0u8, 255u8).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(0u16, 255u16).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(0u32, 255u32).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(0u64, 255u64).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128i8, 127i8).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128i16, 127i16).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128i32, 127i32).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128i64, 127i64).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128f32, 127f32).unwrap()).into()),
+        Just(Array::random(shape.clone(), Uniform::new(-128f64, 127f64).unwrap()).into()),
         Just(
-            Array::random(shape, Uniform::new(0u8, 1u8).unwrap())
+            Array::random(shape.clone(), Uniform::new(0u8, 1u8).unwrap())
                 .mapv(|x| x == 1)
                 .into()
         ),
         Just(
-            Array::random(shape, Uniform::new(-1000f32, 1000f32).unwrap())
+            Array::random(shape.clone(), Uniform::new(-1000f32, 1000f32).unwrap())
                 .mapv(|x| x.to_string())
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(0u8, 255u8).unwrap())
+            Array::random(s.clone(), Uniform::new(0u8, 255u8).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(0u16, 255u16).unwrap())
+            Array::random(s.clone(), Uniform::new(0u16, 255u16).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(0u32, 255u32).unwrap())
+            Array::random(s.clone(), Uniform::new(0u32, 255u32).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(0u64, 255u64).unwrap())
+            Array::random(s.clone(), Uniform::new(0u64, 255u64).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128i8, 127i8).unwrap())
+            Array::random(s.clone(), Uniform::new(-128i8, 127i8).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128i16, 127i16).unwrap())
+            Array::random(s.clone(), Uniform::new(-128i16, 127i16).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128i32, 127i32).unwrap())
+            Array::random(s.clone(), Uniform::new(-128i32, 127i32).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128i64, 127i64).unwrap())
+            Array::random(s.clone(), Uniform::new(-128i64, 127i64).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128f32, 127f32).unwrap())
+            Array::random(s.clone(), Uniform::new(-128f32, 127f32).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-128f64, 127f64).unwrap())
+            Array::random(s.clone(), Uniform::new(-128f64, 127f64).unwrap())
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(0u8, 1u8).unwrap())
+            Array::random(s.clone(), Uniform::new(0u8, 1u8).unwrap())
                 .mapv(|x| x == 1)
                 .reversed_axes()
                 .into()
         ),
         Just(
-            Array::random(s, Uniform::new(-1000f32, 1000f32).unwrap())
+            Array::random(s.clone(), Uniform::new(-1000f32, 1000f32).unwrap())
                 .mapv(|x| x.to_string())
                 .reversed_axes()
                 .into()
@@ -273,10 +273,10 @@ fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> {
     ]
 }
 
-/// Generate a random compressed sparse row matrix
-pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsrMatrix<T>
+/// Generate a random matrix in triplet format with `nnz` distinct positions
+fn rand_coo<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> TriMatI<T, i64>
 where
-    T: Scalar + Zero + ClosedAddAssign + SampleUniform,
+    T: Clone + SampleUniform,
 {
     let mut rng = rand::rng();
     let values: Vec<T> = Array::random((nnz,), Uniform::new(low, high).unwrap()).to_vec();
@@ -284,23 +284,25 @@ where
         .cartesian_product(0..ncol)
         .choose_multiple(&mut rng, nnz)
         .into_iter()
+        .map(|(r, c)| (r as i64, c as i64))
         .unzip();
-    (&CooMatrix::try_from_triplets(nrow, ncol, row_indices, col_indices, values).unwrap()).into()
+    TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values)
+}
+
+/// Generate a random compressed sparse row matrix
+pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
+where
+    T: Clone + Add<Output = T> + SampleUniform,
+{
+    rand_coo(nrow, ncol, nnz, low, high).to_csr()
 }
 
 /// Generate a random compressed sparse column matrix
-pub fn rand_csc<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CscMatrix<T>
+pub fn rand_csc<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
 where
-    T: Scalar + Zero + ClosedAddAssign + SampleUniform,
+    T: Clone + Add<Output = T> + SampleUniform,
 {
-    let mut rng = rand::rng();
-    let values: Vec<T> = Array::random((nnz,), Uniform::new(low, high).unwrap()).to_vec();
-    let (row_indices, col_indices) = (0..nrow)
-        .cartesian_product(0..ncol)
-        .choose_multiple(&mut rng, nnz)
-        .into_iter()
-        .unzip();
-    (&CooMatrix::try_from_triplets(nrow, ncol, row_indices, col_indices, values).unwrap()).into()
+    rand_coo(nrow, ncol, nnz, low, high).to_csc()
 }
 
 pub fn select_strat(n: usize) -> BoxedStrategy<SelectInfoElem> {
@@ -364,41 +366,75 @@ pub fn anndata_eq<B1: Backend, B2: Backend>(
 // Array operations
 //-----------------------------------------------------------------------------
 
+/// Reference implementation of `ArrayData::select`, independent of it.
 pub fn array_select(arr: &ArrayData, select: &[SelectInfoElem]) -> ArrayData {
+    macro_rules! each_variant {
+        ($x:expr, $enum:ident, $f:ident) => {
+            match $x {
+                $enum::I8(x) => $f(x, select).into(),
+                $enum::I16(x) => $f(x, select).into(),
+                $enum::I32(x) => $f(x, select).into(),
+                $enum::I64(x) => $f(x, select).into(),
+                $enum::U8(x) => $f(x, select).into(),
+                $enum::U16(x) => $f(x, select).into(),
+                $enum::U32(x) => $f(x, select).into(),
+                $enum::U64(x) => $f(x, select).into(),
+                $enum::F32(x) => $f(x, select).into(),
+                $enum::F64(x) => $f(x, select).into(),
+                $enum::Bool(x) => $f(x, select).into(),
+                $enum::String(x) => $f(x, select).into(),
+            }
+        };
+    }
     match arr {
-        ArrayData::Array(data::DynArray::Bool(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::U8(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::U16(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::U32(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::U64(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::I8(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::I16(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::I32(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::I64(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::F32(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::F64(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::Array(data::DynArray::String(arr)) => dense_array_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U8(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U16(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U32(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U64(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I8(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I16(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I32(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I64(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::F32(arr)) => csr_select(arr, select).into(),
-        ArrayData::CsrMatrix(data::DynCsrMatrix::F64(arr)) => csr_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::U8(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::U16(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::U32(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::U64(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::I8(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::I16(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::I32(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::I64(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::F32(arr)) => csc_select(arr, select).into(),
-        ArrayData::CscMatrix(data::DynCscMatrix::F64(arr)) => csc_select(arr, select).into(),
-        _ => todo!(),
+        ArrayData::Array(x) => ArrayData::Array(each_variant!(x, DynArray, dense_select)),
+        ArrayData::CsrMatrix(DynIndSparseMatrix::I64(x))
+        | ArrayData::CscMatrix(DynIndSparseMatrix::I64(x)) => {
+            DynIndSparseMatrix::I64(each_variant!(x, DynSparseMatrix, sparse_select)).into()
+        }
+        _ => unimplemented!(
+            "the strategies only generate dense arrays and i64-indexed sparse matrices"
+        ),
+    }
+}
+
+fn dense_select<T: Clone>(arr: &ArrayD<T>, select: &[SelectInfoElem]) -> ArrayD<T> {
+    let mut result = arr.clone();
+    for (axis, &dim) in arr.shape().iter().enumerate() {
+        let idx = SelectInfoElemBounds::new(&select[axis], dim).to_vec();
+        result = ndarray::ArrayRef::select(&result, Axis(axis), &idx);
+    }
+    result
+}
+
+/// Looks up every selected entry, building the result lane by lane.
+fn sparse_select<N: Clone, I: SpIndex>(
+    mat: &CsMatI<N, I, u64>,
+    select: &[SelectInfoElem],
+) -> CsMatI<N, I, u64> {
+    let rows = SelectInfoElemBounds::new(&select[0], mat.rows()).to_vec();
+    let cols = SelectInfoElemBounds::new(&select[1], mat.cols()).to_vec();
+    let (outer, inner) = if mat.is_csr() {
+        (&rows, &cols)
+    } else {
+        (&cols, &rows)
+    };
+    let (mut indptr, mut indices, mut data) = (vec![0u64], Vec::new(), Vec::new());
+    for &o in outer {
+        for (i, &n) in inner.iter().enumerate() {
+            let (r, c) = if mat.is_csr() { (o, n) } else { (n, o) };
+            if let Some(v) = mat.get(r, c) {
+                indices.push(I::from_usize(i));
+                data.push(v.clone());
+            }
+        }
+        indptr.push(indices.len() as u64);
+    }
+    let shape = (rows.len(), cols.len());
+    if mat.is_csr() {
+        CsMatI::new(shape, indptr, indices, data)
+    } else {
+        CsMatI::new_csc(shape, indptr, indices, data)
     }
 }
 
@@ -406,137 +442,9 @@ pub fn array_chunks(
     arr: &ArrayData,
     chunk_size: usize,
 ) -> Box<dyn Iterator<Item = ArrayData> + '_> {
-    match arr {
-        ArrayData::Array(data::DynArray::Bool(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::U8(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::U16(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::U32(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::U64(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::I8(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::I16(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::I32(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::I64(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::F32(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::F64(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::Array(data::DynArray::String(arr)) => {
-            Box::new(dense_array_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U8(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U16(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U32(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::U64(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I8(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I16(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I32(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::I64(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::F32(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        ArrayData::CsrMatrix(data::DynCsrMatrix::F64(arr)) => {
-            Box::new(csr_chunks(arr, chunk_size).map(|x| x.into()))
-        }
-        _ => todo!(),
-    }
-}
-
-fn csr_select<T: Scalar + Zero + Copy>(
-    csr: &CsrMatrix<T>,
-    select: &[SelectInfoElem],
-) -> CsrMatrix<T> {
-    let i = SelectInfoElemBounds::new(&select[0], csr.nrows()).to_vec();
-    let j = SelectInfoElemBounds::new(&select[1], csr.ncols()).to_vec();
-    let mut dm = DMatrix::<T>::zeros(csr.nrows(), csr.ncols());
-    csr.triplet_iter().for_each(|(r, c, v)| dm[(r, c)] = *v);
-    CsrMatrix::from(&dm.select_rows(&i).select_columns(&j))
-}
-
-fn csr_chunks<T>(csr: &CsrMatrix<T>, chunk_size: usize) -> impl Iterator<Item = CsrMatrix<T>> + '_
-where
-    T: Zero + Clone + Scalar + ClosedAddAssign,
-{
-    let nrow = csr.nrows();
-    let mat: DMatrix<T> = DMatrix::from(csr);
-    (0..nrow).step_by(chunk_size).map(move |i| {
+    let nrow = arr.shape()[0];
+    Box::new((0..nrow).step_by(chunk_size).map(move |i| {
         let j = (i + chunk_size).min(nrow);
-        let m = mat.index((i..j, ..));
-        CsrMatrix::from(&m)
-    })
-}
-
-fn csc_select<T: Scalar + Zero + Copy>(
-    csc: &CscMatrix<T>,
-    select: &[SelectInfoElem],
-) -> CscMatrix<T> {
-    let i = SelectInfoElemBounds::new(&select[0], csc.nrows()).to_vec();
-    let j = SelectInfoElemBounds::new(&select[1], csc.ncols()).to_vec();
-    let mut dm = DMatrix::<T>::zeros(csc.nrows(), csc.ncols());
-    csc.triplet_iter().for_each(|(r, c, v)| dm[(r, c)] = *v);
-    CscMatrix::from(&dm.select_rows(&i).select_columns(&j))
-}
-
-fn dense_array_select<T: Clone, D: Dimension + RemoveAxis>(
-    array: &Array<T, D>,
-    select: &[SelectInfoElem],
-) -> Array<T, D> {
-    let mut result = array.clone();
-    array.shape().iter().enumerate().for_each(|(i, &dim)| {
-        let idx = SelectInfoElemBounds::new(&select[i], dim).to_vec();
-        result = result.deref().select(Axis(i), idx.as_slice());
-    });
-    result
-}
-
-fn dense_array_chunks<T, D>(
-    array: &Array<T, D>,
-    chunk_size: usize,
-) -> impl Iterator<Item = Array<T, D>> + '_
-where
-    T: Clone,
-    D: Dimension + RemoveAxis,
-{
-    let nrow = array.shape()[0];
-    (0..nrow).step_by(chunk_size).map(move |i| {
-        let j = (i + chunk_size).min(nrow);
-        array
-            .deref()
-            .select(Axis(0), (i..j).collect::<Vec<_>>().as_slice())
-    })
+        arr.select(&[SelectInfoElem::from(i..j), SelectInfoElem::full()])
+    }))
 }

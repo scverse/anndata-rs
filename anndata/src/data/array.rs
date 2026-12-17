@@ -9,24 +9,22 @@ pub use chunks::{ArrayChunk, MatrixBuilder};
 pub use dataframe::DataFrameIndex;
 pub use dense::{ArrayConvert, CategoricalArray, DynArray, DynCowArray, DynScalar};
 pub use slice::{SelectInfo, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds, Shape};
-pub use sparse::{CsrNonCanonical, DynCscMatrix, DynCsrMatrix, DynCsrNonCanonical};
+pub use sparse::{CsrNonCanonical, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMatrix};
+use sprs::{CsMatI, SpIndex};
 
 use crate::backend::*;
-use crate::data::utils::from_csr_data;
 use crate::data::{DataType, data_traits::*};
 
-use ::ndarray::{Array, ArrayD, Ix1, RemoveAxis};
 use anyhow::{Result, bail};
-use nalgebra_sparse::csc::CscMatrix;
-use nalgebra_sparse::csr::CsrMatrix;
+use ndarray::{Array, ArrayD, RemoveAxis};
 use polars::prelude::DataFrame;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArrayData {
     Array(DynArray),
-    CsrMatrix(DynCsrMatrix),
+    CsrMatrix(DynIndSparseMatrix),
     CsrNonCanonical(DynCsrNonCanonical),
-    CscMatrix(DynCscMatrix),
+    CscMatrix(DynIndSparseMatrix),
     DataFrame(DataFrame),
 }
 
@@ -48,19 +46,19 @@ impl From<DynArray> for ArrayData {
     }
 }
 
-impl From<DynCsrMatrix> for ArrayData {
-    fn from(data: DynCsrMatrix) -> Self {
-        ArrayData::CsrMatrix(data)
-    }
-}
 impl From<DynCsrNonCanonical> for ArrayData {
     fn from(data: DynCsrNonCanonical) -> Self {
         ArrayData::CsrNonCanonical(data)
     }
 }
-impl From<DynCscMatrix> for ArrayData {
-    fn from(data: DynCscMatrix) -> Self {
-        ArrayData::CscMatrix(data)
+
+impl From<DynIndSparseMatrix> for ArrayData {
+    fn from(value: DynIndSparseMatrix) -> Self {
+        if value.is_csr() {
+            ArrayData::CsrMatrix(value)
+        } else {
+            ArrayData::CscMatrix(value)
+        }
     }
 }
 
@@ -74,22 +72,11 @@ impl TryFrom<ArrayData> for DynArray {
     }
 }
 
-impl TryFrom<ArrayData> for DynCsrMatrix {
-    type Error = anyhow::Error;
-    fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
-        match value {
-            ArrayData::CsrMatrix(data) => Ok(data),
-            _ => bail!("Cannot convert {:?} to DynCsrMatrix", value.data_type()),
-        }
-    }
-}
-
 impl TryFrom<ArrayData> for DynCsrNonCanonical {
     type Error = anyhow::Error;
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
         match value {
             ArrayData::CsrNonCanonical(data) => Ok(data),
-            ArrayData::CsrMatrix(data) => Ok(data.into()),
             _ => bail!(
                 "Cannot convert {:?} to DynCsrNonCanonical",
                 value.data_type()
@@ -98,12 +85,26 @@ impl TryFrom<ArrayData> for DynCsrNonCanonical {
     }
 }
 
-impl TryFrom<ArrayData> for DynCscMatrix {
+impl<T> TryFrom<ArrayData> for CsrNonCanonical<T>
+where
+    CsrNonCanonical<T>: TryFrom<DynCsrNonCanonical, Error = anyhow::Error>,
+{
+    type Error = anyhow::Error;
+    fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
+        DynCsrNonCanonical::try_from(value)?.try_into()
+    }
+}
+
+impl TryFrom<ArrayData> for DynIndSparseMatrix {
     type Error = anyhow::Error;
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
         match value {
+            ArrayData::CsrMatrix(data) => Ok(data),
             ArrayData::CscMatrix(data) => Ok(data),
-            _ => bail!("Cannot convert {:?} to DynCscMatrix", value.data_type()),
+            _ => bail!(
+                "Cannot convert {:?} to DynIndSparseMatrix",
+                value.data_type()
+            ),
         }
     }
 }
@@ -128,33 +129,15 @@ where
     }
 }
 
-impl<T> TryFrom<ArrayData> for CsrMatrix<T>
+impl<N, T> TryFrom<ArrayData> for CsMatI<N, T, u64>
 where
-    CsrMatrix<T>: TryFrom<DynCsrMatrix, Error = anyhow::Error>,
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynSparseMatrix<T>: TryFrom<DynIndSparseMatrix, Error = anyhow::Error>,
+    CsMatI<N, T, u64>: TryFrom<DynSparseMatrix<T>, Error = anyhow::Error>,
 {
     type Error = anyhow::Error;
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
-        DynCsrMatrix::try_from(value)?.try_into()
-    }
-}
-
-impl<T> TryFrom<ArrayData> for CscMatrix<T>
-where
-    CscMatrix<T>: TryFrom<DynCscMatrix, Error = anyhow::Error>,
-{
-    type Error = anyhow::Error;
-    fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
-        DynCscMatrix::try_from(value)?.try_into()
-    }
-}
-
-impl<T> TryFrom<ArrayData> for CsrNonCanonical<T>
-where
-    CsrNonCanonical<T>: TryFrom<DynCsrNonCanonical, Error = anyhow::Error>,
-{
-    type Error = anyhow::Error;
-    fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
-        DynCsrNonCanonical::try_from(value)?.try_into()
+        DynSparseMatrix::<T>::try_from(DynIndSparseMatrix::try_from(value)?)?.try_into()
     }
 }
 
@@ -167,33 +150,32 @@ where
     }
 }
 
-/// macro for implementing From trait for Data from a list of types
 macro_rules! impl_arraydata_traits {
     ($($ty:ty),*) => {
-        $( impl_arraydata_traits!($ty,); )*
+        $(
+            impl<D: RemoveAxis> From<Array<$ty, D>> for ArrayData {
+                fn from(data: Array<$ty, D>) -> Self {
+                    ArrayData::Array(data.into())
+                }
+            }
+            impl From<CsrNonCanonical<$ty>> for ArrayData {
+                fn from(data: CsrNonCanonical<$ty>) -> Self {
+                    ArrayData::CsrNonCanonical(data.into())
+                }
+            }
+        )*
     };
-    ($ty:ty,) => {
-        impl<D: RemoveAxis> From<Array<$ty, D>> for ArrayData {
-            fn from(data: Array<$ty, D>) -> Self {
-                ArrayData::Array(data.into())
-            }
-        }
-        impl From<CsrMatrix<$ty>> for ArrayData {
-            fn from(data: CsrMatrix<$ty>) -> Self {
-                ArrayData::CsrMatrix(data.into())
-            }
-        }
-        impl From<CsrNonCanonical<$ty>> for ArrayData {
-            fn from(data: CsrNonCanonical<$ty>) -> Self {
-                ArrayData::CsrNonCanonical(data.into())
-            }
-        }
-        impl From<CscMatrix<$ty>> for ArrayData {
-            fn from(data: CscMatrix<$ty>) -> Self {
-                ArrayData::CscMatrix(data.into())
-            }
-        }
-    };
+}
+
+impl<N, T> From<CsMatI<N, T, u64>> for ArrayData
+where
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynSparseMatrix<T>: From<CsMatI<N, T, u64>>,
+    DynIndSparseMatrix: From<DynSparseMatrix<T>>,
+{
+    fn from(data: CsMatI<N, T, u64>) -> Self {
+        DynIndSparseMatrix::from(DynSparseMatrix::from(data)).into()
+    }
 }
 
 impl_arraydata_traits!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, String);
@@ -204,8 +186,18 @@ impl Readable for ArrayData {
             DataType::Categorical | DataType::Array(_) => {
                 DynArray::read(container).map(ArrayData::Array)
             }
-            DataType::CsrMatrix(_) => read_csr(container),
-            DataType::CscMatrix(_) => DynCscMatrix::read(container).map(ArrayData::CscMatrix),
+            // fall back for CSR data that sprs rejects (e.g. duplicate indices)
+            DataType::CsrMatrix { dtype, index_dtype } => {
+                DynIndSparseMatrix::read_with_types(container, dtype, index_dtype)
+                    .map(ArrayData::CsrMatrix)
+                    .or_else(|_| {
+                        DynCsrNonCanonical::read(container).map(ArrayData::CsrNonCanonical)
+                    })
+            }
+            DataType::CscMatrix { dtype, index_dtype } => {
+                DynIndSparseMatrix::read_with_types(container, dtype, index_dtype)
+                    .map(ArrayData::CscMatrix)
+            }
             DataType::DataFrame => DataFrame::read(container).map(ArrayData::DataFrame),
             ty => bail!("Cannot read type '{ty:?}' as matrix data"),
         }
@@ -298,17 +290,14 @@ impl Stackable for ArrayData {
                 DynArray::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
             }
             ArrayData::CsrMatrix(_) => {
-                DynCsrNonCanonical::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| {
-                    match x.canonicalize() {
-                        Ok(x) => x.into(),
-                        Err(x) => x.into(),
-                    }
-                })
+                DynIndSparseMatrix::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
             }
-            ArrayData::CsrNonCanonical(_) => {
+            ArrayData::CsrNonCanonical(_data) => {
                 DynCsrNonCanonical::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
             }
-            ArrayData::CscMatrix(_) => todo!(),
+            ArrayData::CscMatrix(_) => {
+                DynIndSparseMatrix::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
+            }
             ArrayData::DataFrame(_) => {
                 <DataFrame as Stackable>::vstack(iter.map(|x| x.try_into().unwrap()))
                     .map(|x| x.into())
@@ -322,8 +311,8 @@ impl ArrayArithmetic for ArrayData {
         match self {
             ArrayData::Array(data) => ArrayArithmetic::sum(data),
             ArrayData::CsrMatrix(data) => ArrayArithmetic::sum(data),
-            ArrayData::CsrNonCanonical(_) => todo!(),
-            ArrayData::CscMatrix(_) => todo!(),
+            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::sum(data),
+            ArrayData::CscMatrix(data) => ArrayArithmetic::sum(data),
             ArrayData::DataFrame(_) => panic!("Cannot compute sum for DataFrame"),
         }
     }
@@ -332,8 +321,8 @@ impl ArrayArithmetic for ArrayData {
         match self {
             ArrayData::Array(data) => ArrayArithmetic::sum_axis(data, axis),
             ArrayData::CsrMatrix(data) => ArrayArithmetic::sum_axis(data, axis),
-            ArrayData::CsrNonCanonical(_) => todo!(),
-            ArrayData::CscMatrix(_) => todo!(),
+            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::sum_axis(data, axis),
+            ArrayData::CscMatrix(data) => ArrayArithmetic::sum_axis(data, axis),
             ArrayData::DataFrame(_) => bail!("Cannot compute sum for DataFrame"),
         }
     }
@@ -342,8 +331,8 @@ impl ArrayArithmetic for ArrayData {
         match self {
             ArrayData::Array(data) => ArrayArithmetic::min(data),
             ArrayData::CsrMatrix(data) => ArrayArithmetic::min(data),
-            ArrayData::CsrNonCanonical(_) => todo!(),
-            ArrayData::CscMatrix(_) => todo!(),
+            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::min(data),
+            ArrayData::CscMatrix(data) => ArrayArithmetic::min(data),
             ArrayData::DataFrame(_) => panic!("Cannot compute min for DataFrame"),
         }
     }
@@ -352,8 +341,8 @@ impl ArrayArithmetic for ArrayData {
         match self {
             ArrayData::Array(data) => ArrayArithmetic::max(data),
             ArrayData::CsrMatrix(data) => ArrayArithmetic::max(data),
-            ArrayData::CsrNonCanonical(_) => todo!(),
-            ArrayData::CscMatrix(_) => todo!(),
+            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::max(data),
+            ArrayData::CscMatrix(data) => ArrayArithmetic::max(data),
             ArrayData::DataFrame(_) => panic!("Cannot compute max for DataFrame"),
         }
     }
@@ -363,8 +352,8 @@ impl ReadableArray for ArrayData {
     fn get_shape<B: Backend>(container: &DataContainer<B>) -> Result<Shape> {
         match container.encoding_type()? {
             DataType::Categorical | DataType::Array(_) => DynArray::get_shape(container),
-            DataType::CsrMatrix(_) => DynCsrMatrix::get_shape(container),
-            DataType::CscMatrix(_) => DynCscMatrix::get_shape(container),
+            DataType::CsrMatrix { .. } => DynIndSparseMatrix::get_shape(container),
+            DataType::CscMatrix { .. } => DynIndSparseMatrix::get_shape(container),
             DataType::DataFrame => DataFrame::get_shape(container),
             ty => bail!("Cannot read shape information from type '{ty}'"),
         }
@@ -379,9 +368,14 @@ impl ReadableArray for ArrayData {
             DataType::Categorical | DataType::Array(_) => {
                 DynArray::read_select(container, info).map(ArrayData::Array)
             }
-            DataType::CsrMatrix(_) => read_csr_select(container, info),
-            DataType::CscMatrix(_) => {
-                DynCscMatrix::read_select(container, info).map(ArrayData::CscMatrix)
+            // Like `read`: fall back for CSR data that sprs rejects
+            DataType::CsrMatrix { .. } => DynIndSparseMatrix::read_select(container, info)
+                .map(ArrayData::CsrMatrix)
+                .or_else(|_| {
+                    DynCsrNonCanonical::read_select(container, info).map(ArrayData::CsrNonCanonical)
+                }),
+            DataType::CscMatrix { .. } => {
+                DynIndSparseMatrix::read_select(container, info).map(ArrayData::CscMatrix)
             }
             DataType::DataFrame => {
                 DataFrame::read_select(container, info).map(ArrayData::DataFrame)
@@ -394,111 +388,53 @@ impl WritableArray for ArrayData {}
 
 impl WritableArray for &ArrayData {}
 
-// Helper
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sprs::CsMatI;
 
-fn read_csr<B: Backend>(container: &DataContainer<B>) -> Result<ArrayData> {
-    fn _read_csr<B: Backend, T: BackendData>(container: &DataContainer<B>) -> Result<ArrayData>
-    where
-        CsrMatrix<T>: Into<ArrayData>,
-        CsrNonCanonical<T>: Into<ArrayData>,
-    {
-        let group = container.as_group()?;
-        let shape: Vec<u64> = group.get_attr("shape")?;
-        let data = group
-            .open_dataset("data")?
-            .read_array::<_, Ix1>()?
-            .into_raw_vec_and_offset()
-            .0;
-        let indptr: Vec<usize> = group
-            .open_dataset("indptr")?
-            .read_array_cast::<_, Ix1>()?
-            .into_raw_vec_and_offset()
-            .0;
-        let indices: Vec<usize> = group
-            .open_dataset("indices")?
-            .read_array_cast::<_, Ix1>()?
-            .into_raw_vec_and_offset()
-            .0;
-        from_csr_data::<T>(shape[0] as usize, shape[1] as usize, indptr, indices, data)
+    #[test]
+    fn test_dyn_ind_sparse_matrix_csr_csc_conversions() {
+        let csr: CsMatI<f64, u32, u64> =
+            CsMatI::new_csc((3, 3), vec![0, 1, 2, 3], vec![0, 1, 2], vec![1.0, 2.0, 3.0]);
+        let data: ArrayData = csr.into();
+        assert!(matches!(data, ArrayData::CscMatrix(_)));
+
+        let csr2: CsMatI<f64, u32, u64> =
+            CsMatI::new((3, 3), vec![0, 1, 2, 3], vec![0, 1, 2], vec![1.0, 2.0, 3.0]);
+        let data2: ArrayData = csr2.into();
+        assert!(matches!(data2, ArrayData::CsrMatrix(_)));
     }
 
-    match container {
-        DataContainer::Group(group) => {
-            macro_rules! fun {
-                ($ty:ty) => {
-                    _read_csr::<B, $ty>(container)
-                };
-            }
-            crate::macros::dyn_match!(group.open_dataset("data")?.dtype()?, ScalarType, fun)
-        }
-        _ => bail!("cannot read csr matrix from non-group container"),
+    #[test]
+    fn test_dyn_ind_sparse_matrix_try_from_arraydata() {
+        let csr: CsMatI<f64, u32, u64> =
+            CsMatI::new((3, 3), vec![0, 1, 2, 3], vec![0, 1, 2], vec![1.0, 2.0, 3.0]);
+        let data: ArrayData = csr.clone().into();
+        let extracted: CsMatI<f64, u32, u64> = CsMatI::try_from(data).unwrap();
+        assert_eq!(csr.indptr(), extracted.indptr());
+        assert_eq!(csr.indices(), extracted.indices());
+        assert_eq!(csr.data(), extracted.data());
     }
-}
 
-fn read_csr_select<B, S>(container: &DataContainer<B>, info: &[S]) -> Result<ArrayData>
-where
-    B: Backend,
-    S: AsRef<SelectInfoElem>,
-{
-    fn _read_csr<B: Backend, T: BackendData, S>(
-        container: &DataContainer<B>,
-        info: &[S],
-    ) -> Result<ArrayData>
-    where
-        CsrMatrix<T>: Into<ArrayData>,
-        CsrNonCanonical<T>: Into<ArrayData>,
-        S: AsRef<SelectInfoElem>,
-    {
-        if info.as_ref().len() != 2 {
-            panic!("index must have length 2");
-        }
+    #[test]
+    fn test_arraydata_stackable_vstack_sprs() {
+        let csr1: CsMatI<f64, u32, u64> =
+            CsMatI::new((2, 3), vec![0, 1, 2], vec![0, 1], vec![1.0, 2.0]);
+        let csr2: CsMatI<f64, u32, u64> = CsMatI::new((1, 3), vec![0, 1], vec![2], vec![3.0]);
+        let d1: ArrayData = csr1.into();
+        let d2: ArrayData = csr2.into();
 
-        if info.iter().all(|s| s.as_ref().is_full()) {
-            return read_csr(container);
-        }
+        let stacked = ArrayData::vstack(vec![d1, d2].into_iter()).unwrap();
 
-        let data = if let SelectInfoElem::Slice(s) = info[0].as_ref() {
-            let group = container.as_group()?;
-            let shape: Vec<u64> = group.get_attr("shape")?;
-            let indptr_slice = if let Some(end) = s.end {
-                SelectInfoElem::from(s.start..end + 1)
-            } else {
-                SelectInfoElem::from(s.start..)
-            };
-            let mut indptr: Vec<usize> = group
-                .open_dataset("indptr")?
-                .read_array_slice_cast(&[indptr_slice])?
-                .to_vec();
-            let lo = indptr[0];
-            let slice = SelectInfoElem::from(lo..indptr[indptr.len() - 1]);
-            let data: Vec<T> = group
-                .open_dataset("data")?
-                .read_array_slice(&[&slice])?
-                .to_vec();
-            let indices: Vec<usize> = group
-                .open_dataset("indices")?
-                .read_array_slice_cast(&[&slice])?
-                .to_vec();
-            indptr.iter_mut().for_each(|x| *x -= lo);
-
-            from_csr_data::<T>(indptr.len() - 1, shape[1] as usize, indptr, indices, data)
-                .unwrap()
-                .select_axis(1, info[1].as_ref())
+        if let ArrayData::CsrMatrix(DynIndSparseMatrix::U32(DynSparseMatrix::F64(m))) = stacked {
+            assert_eq!(m.rows(), 3);
+            assert_eq!(m.cols(), 3);
+            assert_eq!(m.indptr().as_slice().unwrap(), &[0, 1, 2, 3]);
+            assert_eq!(m.indices(), &[0, 1, 2]);
+            assert_eq!(m.data(), &[1.0, 2.0, 3.0]);
         } else {
-            read_csr(container)?.select(info)
-        };
-        Ok(data)
-    }
-
-    match container {
-        DataContainer::Group(group) => {
-            macro_rules! fun {
-                ($ty:ty) => {
-                    _read_csr::<B, $ty, _>(container, info)
-                };
-            }
-            crate::macros::dyn_match!(group.open_dataset("data")?.dtype()?, ScalarType, fun)
+            panic!("Expected CsrMatrix of correct type");
         }
-        _ => bail!("cannot read csr matrix from non-group container"),
     }
 }

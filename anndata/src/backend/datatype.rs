@@ -9,8 +9,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum DataType {
     Array(ScalarType),
-    CsrMatrix(ScalarType),
-    CscMatrix(ScalarType),
+    /// Named fields, so value and index dtype can't be mixed up
+    CsrMatrix {
+        dtype: ScalarType,
+        index_dtype: ScalarType,
+    },
+    CscMatrix {
+        dtype: ScalarType,
+        index_dtype: ScalarType,
+    },
+
     DataFrame,
     Mapping,
     Scalar(ScalarType),
@@ -22,8 +30,7 @@ impl DataType {
     pub fn scalar_type(&self) -> Option<ScalarType> {
         match self {
             DataType::Array(t) => Some(*t),
-            DataType::CsrMatrix(t) => Some(*t),
-            DataType::CscMatrix(t) => Some(*t),
+            DataType::CsrMatrix { dtype, .. } | DataType::CscMatrix { dtype, .. } => Some(*dtype),
             DataType::Scalar(t) => Some(*t),
             _ => None,
         }
@@ -35,8 +42,12 @@ impl Display for DataType {
         match self {
             DataType::Array(t) => write!(f, "Array({t})"),
             DataType::Categorical => write!(f, "Categorical"),
-            DataType::CsrMatrix(t) => write!(f, "CsrMatrix({t})"),
-            DataType::CscMatrix(t) => write!(f, "CscMatrix({t})"),
+            DataType::CsrMatrix { dtype, index_dtype } => {
+                write!(f, "CsrMatrix({dtype}, index: {index_dtype})")
+            }
+            DataType::CscMatrix { dtype, index_dtype } => {
+                write!(f, "CscMatrix({dtype}, index: {index_dtype})")
+            }
             DataType::DataFrame => write!(f, "DataFrame"),
             DataType::Scalar(t) => write!(f, "Scalar({t})"),
             DataType::Mapping => write!(f, "Mapping"),
@@ -125,7 +136,9 @@ impl Display for ScalarType {
     }
 }
 
-pub trait BackendData: Serialize + for<'a> Deserialize<'a> + Send + Sync + Clone + 'static {
+pub trait BackendData:
+    Serialize + for<'a> Deserialize<'a> + Send + Sync + Clone + std::fmt::Debug + 'static
+{
     /// Type of the data
     const DTYPE: ScalarType;
 

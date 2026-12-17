@@ -10,8 +10,6 @@ pub use mapping::*;
 use crate::backend::{Backend, DataContainer, DataType, GroupOp};
 
 use anyhow::{Ok, Result, bail};
-use nalgebra_sparse::csc::CscMatrix;
-use nalgebra_sparse::csr::CsrMatrix;
 use ndarray::{Array, RemoveAxis};
 use polars::frame::DataFrame;
 
@@ -50,17 +48,17 @@ macro_rules! impl_into_data {
                 Data::ArrayData(ArrayData::Array(DynArray::$to_type(data.into_dyn())))
             }
         }
-        impl From<CsrMatrix<$from_type>> for Data {
-            fn from(data: CsrMatrix<$from_type>) -> Self {
-                Data::ArrayData(ArrayData::CsrMatrix(DynCsrMatrix::$to_type(data)))
-            }
-        }
-        impl From<CscMatrix<$from_type>> for Data {
-            fn from(data: CscMatrix<$from_type>) -> Self {
-                Data::ArrayData(ArrayData::CscMatrix(DynCscMatrix::$to_type(data)))
-            }
-        }
     };
+}
+
+impl<T> From<DynSparseMatrix<T>> for Data
+where
+    T: sprs::SpIndex + num::Integer + num::FromPrimitive,
+    DynIndSparseMatrix: From<DynSparseMatrix<T>>,
+{
+    fn from(data: DynSparseMatrix<T>) -> Self {
+        Data::ArrayData(DynIndSparseMatrix::from(data).into())
+    }
 }
 
 impl_into_data!(
@@ -151,8 +149,8 @@ impl Readable for Data {
             DataType::Categorical
             | DataType::Array(_)
             | DataType::DataFrame
-            | DataType::CscMatrix(_)
-            | DataType::CsrMatrix(_) => ArrayData::read(container).map(|x| x.into()),
+            | DataType::CscMatrix { .. }
+            | DataType::CsrMatrix { .. } => ArrayData::read(container).map(|x| x.into()),
             DataType::Scalar(_) => DynScalar::read(container).map(|x| x.into()),
             DataType::Mapping => Mapping::read(container).map(|x| x.into()),
             DataType::NullableArray => bail!("Cannot read NullableArray into Data"),

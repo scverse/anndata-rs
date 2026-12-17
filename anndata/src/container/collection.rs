@@ -1,6 +1,6 @@
 use crate::{
     ElemCollectionOp,
-    backend::{AttributeOp, Backend, DataContainer, GroupOp, iter_containers},
+    backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers},
     container::base::*,
     data::*,
 };
@@ -141,13 +141,8 @@ impl<B: Backend> ElemCollection<B> {
     }
 
     pub fn new(container: B::Group) -> Result<Self> {
-        let data: Result<HashMap<_, _>> = iter_containers(&container)
-            .map(|(k, v)| Ok((k, Elem::try_from(v)?)))
-            .collect();
-        let collection = InnerElemCollection {
-            container,
-            data: data?,
-        };
+        let data = read_containers(&container, Elem::try_from)?;
+        let collection = InnerElemCollection { container, data };
         Ok(Self(Slot::new(collection)))
     }
 
@@ -539,9 +534,7 @@ impl<B: Backend> AxisArrays<B> {
         dim2: Option<&Dim>,
         indexed_axis: Option<IndexedAxis>,
     ) -> Result<Self> {
-        let data: HashMap<_, _> = iter_containers::<B>(&group)
-            .map(|(k, v)| (k, ArrayElem::try_from(v).unwrap()))
-            .collect();
+        let data = read_containers(&group, ArrayElem::try_from)?;
 
         // Get shapes of arrays
         let shapes = data

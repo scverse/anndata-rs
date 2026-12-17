@@ -419,6 +419,10 @@ impl<B: Backend> InnerArrayElem<B> {
         &self.shape
     }
 
+    pub fn is_cached(&self) -> bool {
+        self.element.is_some()
+    }
+
     pub fn enable_cache(&mut self) {
         self.cache_enabled = true;
     }
@@ -440,6 +444,13 @@ impl<B: Backend> InnerArrayElem<B> {
                 }
                 Ok(data)
             }
+        }
+    }
+
+    pub fn take(&mut self) -> Result<ArrayData> {
+        match self.element.take() {
+            Some(data) => Ok(data),
+            None => ArrayData::read(&self.container),
         }
     }
 
@@ -471,7 +482,8 @@ impl<B: Backend> InnerArrayElem<B> {
     where
         S: AsRef<SelectInfoElem>,
     {
-        if selection.as_ref().iter().all(|x| x.as_ref().is_full()) {
+        let ndim = self.shape().ndim();
+        if selection.iter().take(ndim).all(|x| x.as_ref().is_full()) {
             self.data()
         } else {
             match self.element.as_ref() {

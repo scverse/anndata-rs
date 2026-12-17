@@ -17,7 +17,7 @@ anyhow = "1.0"
 downcast-rs = "2"
 numpy = "0.29"
 ndarray = "0.17"
-nalgebra-sparse = "0.11"
+sprs = "0.11.4"
 polars = { version = "0.55.2", features = ["ndarray"] }
 pyo3-polars = {version = "0.28", features = ["dtype-full", "dtype-struct"] }
 rand = "0.9"
