@@ -28,3 +28,6 @@ scripts.bench-select = "anndata_rs_benchmarks.select_bench:main"
 
 [tool.hatch]
 build.targets.wheel.packages = [ "src/anndata_rs_benchmarks" ]
+
+[tool.uv]
+sources.anndata-rs = { path = "../python", editable = true }

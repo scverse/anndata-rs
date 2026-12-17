@@ -1,31 +1,18 @@
-target
-Cargo.lock
+/target/
+/.venv/
+/*.lock
 
-.hypothesis
-.pytest_cache
+.hypothesis/
+.*cache/
+__pycache__/
 
-build
-_build
-_autosummary
+/python/docs/_build/
+/python/docs/_autosummary/
 
 *.h5ad
 *.h5
 !**/tests/data/*.h5ad
 
-.vscode
+/.vscode/
 
-*.egg-info
-__pycache__
-.venv
-
-tests/data
-/data
-test_zarr/*
-test_zarr
-
-t_py
-
-.pi-lens
-
-TODO
-.DS_Store
+/anndata-zarr/test_zarr/
