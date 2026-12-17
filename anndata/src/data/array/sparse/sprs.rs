@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use ndarray::Ix1;
 use num::ToPrimitive;
 use rayon::prelude::*;
@@ -11,7 +11,10 @@ use crate::{
     backend::{
         AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, get_default_write_config,
     },
-    data::{DynArray, Element, MetaData, SelectInfoElem, SelectInfoElemBounds, Shape, Stackable},
+    data::{
+        DynArray, Element, MetaData, SelectInfo, SelectInfoElem, SelectInfoElemBounds, Shape,
+        Stackable,
+    },
 };
 
 pub(super) fn read_indices<
@@ -21,23 +24,10 @@ pub(super) fn read_indices<
 >(
     dataset: &D,
 ) -> anyhow::Result<Vec<T>> {
-    if dataset.dtype()? == T::DTYPE {
-        Ok(dataset.read_array::<T, Ix1>()?.into_raw_vec_and_offset().0)
-    } else {
-        match dataset.read_dyn_array()? {
-            DynArray::I8(arr) => Ok(arr.into_iter().map(|x| T::from_i8(x).unwrap()).collect()),
-            DynArray::I16(arr) => Ok(arr.into_iter().map(|x| T::from_i16(x).unwrap()).collect()),
-            DynArray::I32(arr) => Ok(arr.into_iter().map(|x| T::from_i32(x).unwrap()).collect()),
-            DynArray::I64(arr) => Ok(arr.into_iter().map(|x| T::from_i64(x).unwrap()).collect()),
-            DynArray::U8(arr) => Ok(arr.into_iter().map(|x| T::from_u8(x).unwrap()).collect()),
-            DynArray::U16(arr) => Ok(arr.into_iter().map(|x| T::from_u16(x).unwrap()).collect()),
-            DynArray::U32(arr) => Ok(arr.into_iter().map(|x| T::from_u32(x).unwrap()).collect()),
-            DynArray::U64(arr) => Ok(arr.into_iter().map(|x| T::from_u64(x).unwrap()).collect()),
-            _ => bail!("Unsupported index type"),
-        }
-    }
+    read_indices_slice(dataset, SelectInfo::full_slice(1).as_ref())
 }
 
+/// Read an integer dataset as `T`, casting if it is stored with another integer type.
 pub(super) fn read_indices_slice<
     B: Backend,
     D: DatasetOp<B>,
@@ -48,23 +38,31 @@ pub(super) fn read_indices_slice<
     selection: &[S],
 ) -> anyhow::Result<Vec<T>> {
     if dataset.dtype()? == T::DTYPE {
-        Ok(dataset
+        return Ok(dataset
             .read_array_slice::<T, _, Ix1>(selection)?
             .into_raw_vec_and_offset()
-            .0)
-    } else {
-        match dataset.read_dyn_array_slice(selection)? {
-            DynArray::I8(arr) => Ok(arr.into_iter().map(|x| T::from_i8(x).unwrap()).collect()),
-            DynArray::I16(arr) => Ok(arr.into_iter().map(|x| T::from_i16(x).unwrap()).collect()),
-            DynArray::I32(arr) => Ok(arr.into_iter().map(|x| T::from_i32(x).unwrap()).collect()),
-            DynArray::I64(arr) => Ok(arr.into_iter().map(|x| T::from_i64(x).unwrap()).collect()),
-            DynArray::U8(arr) => Ok(arr.into_iter().map(|x| T::from_u8(x).unwrap()).collect()),
-            DynArray::U16(arr) => Ok(arr.into_iter().map(|x| T::from_u16(x).unwrap()).collect()),
-            DynArray::U32(arr) => Ok(arr.into_iter().map(|x| T::from_u32(x).unwrap()).collect()),
-            DynArray::U64(arr) => Ok(arr.into_iter().map(|x| T::from_u64(x).unwrap()).collect()),
-            _ => bail!("Unsupported index type"),
-        }
+            .0);
     }
+    macro_rules! fun {
+        (F32, $arr:expr) => {
+            bail!("Unsupported index type")
+        };
+        (F64, $arr:expr) => {
+            bail!("Unsupported index type")
+        };
+        (Bool, $arr:expr) => {
+            bail!("Unsupported index type")
+        };
+        (String, $arr:expr) => {
+            bail!("Unsupported index type")
+        };
+        ($variant:ident, $arr:expr) => {
+            $arr.into_iter()
+                .map(|x| T::from_i128(x.into()).context("index out of range"))
+                .collect()
+        };
+    }
+    crate::macros::dyn_map!(dataset.read_dyn_array_slice(selection)?, DynArray, fun)
 }
 
 fn try_new_checked_parallel<N, T: SpIndex>(
@@ -648,8 +646,6 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
         S: AsRef<crate::data::SelectInfoElem>,
         Self: Sized,
     {
-        use rayon::prelude::*;
-
         fn contiguous_runs(bounds: &SelectInfoElemBounds<'_>) -> (usize, Vec<(usize, usize)>) {
             if let SelectInfoElemBounds::Slice(slice) = bounds
                 && slice.step == 1
@@ -815,69 +811,18 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
     }
 
     fn sum_axis(&self, axis: usize) -> anyhow::Result<ndarray::ArrayD<f64>> {
-        let rows = self.rows();
-        let cols = self.cols();
-        let indptr_obj = self.indptr();
-        let indptr_slice = indptr_obj.as_slice().unwrap();
-        if self.is_csr() {
-            if axis == 0 {
-                let mut col_sums = vec![0.0; cols];
-                for i in 0..rows {
-                    let start = indptr_slice[i] as usize;
-                    let end = indptr_slice[i + 1] as usize;
-                    for (&col, val) in self.indices()[start..end]
-                        .iter()
-                        .zip(&self.data()[start..end])
-                    {
-                        col_sums[col.to_usize().unwrap()] += val.to_f64().unwrap();
-                    }
-                }
-                Ok(ndarray::Array1::from_vec(col_sums).into_dyn())
-            } else if axis == 1 {
-                let row_sums: Vec<f64> = (0..rows)
-                    .map(|i| {
-                        let start = indptr_slice[i] as usize;
-                        let end = indptr_slice[i + 1] as usize;
-                        self.data()[start..end]
-                            .iter()
-                            .map(|x| x.to_f64().unwrap())
-                            .sum()
-                    })
-                    .collect();
-                Ok(ndarray::Array1::from_vec(row_sums).into_dyn())
-            } else {
-                bail!("Axis {axis} out of bounds for 2D matrix");
-            }
-        } else {
-            if axis == 0 {
-                let col_sums: Vec<f64> = (0..cols)
-                    .map(|i| {
-                        let start = indptr_slice[i] as usize;
-                        let end = indptr_slice[i + 1] as usize;
-                        self.data()[start..end]
-                            .iter()
-                            .map(|x| x.to_f64().unwrap())
-                            .sum()
-                    })
-                    .collect();
-                Ok(ndarray::Array1::from_vec(col_sums).into_dyn())
-            } else if axis == 1 {
-                let mut row_sums = vec![0.0; rows];
-                for i in 0..cols {
-                    let start = indptr_slice[i] as usize;
-                    let end = indptr_slice[i + 1] as usize;
-                    for (&row, val) in self.indices()[start..end]
-                        .iter()
-                        .zip(&self.data()[start..end])
-                    {
-                        row_sums[row.to_usize().unwrap()] += val.to_f64().unwrap();
-                    }
-                }
-                Ok(ndarray::Array1::from_vec(row_sums).into_dyn())
-            } else {
-                bail!("Axis {axis} out of bounds for 2D matrix");
+        if axis > 1 {
+            bail!("Axis {axis} out of bounds for 2D matrix");
+        }
+        // summing over the inner axis gives one value per outer lane, and vice versa
+        let by_outer = (axis == 1) == self.is_csr();
+        let mut sums = vec![0.0; if axis == 0 { self.cols() } else { self.rows() }];
+        for (i, lane) in self.outer_iterator().enumerate() {
+            for (j, val) in lane.iter() {
+                sums[if by_outer { i } else { j }] += val.to_f64().unwrap();
             }
         }
+        Ok(ndarray::Array1::from_vec(sums).into_dyn())
     }
 
     fn min(&self) -> f64 {

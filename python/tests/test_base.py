@@ -200,6 +200,9 @@ def test_type(tmp_path, backend):
     adata.uns["dict"] = x
     assert adata.uns["dict"] == x
 
+    with pytest.raises(TypeError, match="float16"):
+        adata.uns["f16"] = np.zeros(2, dtype=np.float16)
+
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @given(
@@ -285,3 +288,12 @@ def test_noncanonical_csr(tmp_path, backend):
         adata.write(file)
         adata = read(file, backed=None, backend="hdf5")
         assert_csr_equal(csr, adata.X)
+
+    # CSC has no non-canonical type: unsorted indices get sorted, duplicates are rejected
+    adata = AnnData(filename=h5ad(tmp_path), backend=backend)
+    unsorted = csc_matrix(([1, 2], [1, 0], [0, 2]), (2, 1))
+    assert not unsorted.has_sorted_indices
+    adata.X = unsorted
+    np.testing.assert_array_equal(adata.X[:].toarray(), [[2], [1]])
+    with pytest.raises(ValueError):
+        adata.X = csc_matrix(([1, 2], [0, 0], [0, 2]), (1, 1))

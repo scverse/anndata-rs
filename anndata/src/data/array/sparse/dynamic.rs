@@ -515,5 +515,14 @@ mod tests {
         let s = DynSparseMatrix::String(csr(vec!["a".to_owned()]));
         assert!(s.sum_axis(0).is_err());
         assert!(DynSparseMatrix::U8(csr(vec![3u8])).sum_axis(1).is_ok());
+        // [[1, 0, 2], [0, 3, 0]] in both layouts
+        let m = CsMatI::new((2, 3), vec![0, 2, 3], vec![0u64, 2, 1], vec![1.0, 2.0, 3.0]);
+        for m in [m.to_other_storage(), m] {
+            let m = DynSparseMatrix::F64(m);
+            let sums = |axis| m.sum_axis(axis).unwrap().into_raw_vec_and_offset().0;
+            assert_eq!(sums(0), [1.0, 3.0, 2.0]);
+            assert_eq!(sums(1), [3.0, 3.0]);
+            assert!(m.sum_axis(2).is_err());
+        }
     }
 }

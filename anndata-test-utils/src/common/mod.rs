@@ -1,17 +1,20 @@
 use anndata::*;
 
 use anndata::data::index::Interval;
-use anndata::data::{DataFrameIndex, SelectInfoElem};
+use anndata::data::{
+    DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem,
+    SelectInfoElemBounds,
+};
 use anyhow::Result;
 use itertools::Itertools;
-use ndarray::Array;
+use ndarray::{Array, ArrayD, Axis};
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::Uniform;
 use ndarray_rand::rand_distr::uniform::SampleUniform;
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
 use rand::seq::IteratorRandom;
-use sprs::{CsMatI, TriMatI};
+use sprs::{CsMatI, SpIndex, TriMatI};
 use std::ops::Add;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
@@ -363,8 +366,76 @@ pub fn anndata_eq<B1: Backend, B2: Backend>(
 // Array operations
 //-----------------------------------------------------------------------------
 
+/// Reference implementation of `ArrayData::select`, independent of it.
 pub fn array_select(arr: &ArrayData, select: &[SelectInfoElem]) -> ArrayData {
-    arr.select(select)
+    macro_rules! each_variant {
+        ($x:expr, $enum:ident, $f:ident) => {
+            match $x {
+                $enum::I8(x) => $f(x, select).into(),
+                $enum::I16(x) => $f(x, select).into(),
+                $enum::I32(x) => $f(x, select).into(),
+                $enum::I64(x) => $f(x, select).into(),
+                $enum::U8(x) => $f(x, select).into(),
+                $enum::U16(x) => $f(x, select).into(),
+                $enum::U32(x) => $f(x, select).into(),
+                $enum::U64(x) => $f(x, select).into(),
+                $enum::F32(x) => $f(x, select).into(),
+                $enum::F64(x) => $f(x, select).into(),
+                $enum::Bool(x) => $f(x, select).into(),
+                $enum::String(x) => $f(x, select).into(),
+            }
+        };
+    }
+    match arr {
+        ArrayData::Array(x) => ArrayData::Array(each_variant!(x, DynArray, dense_select)),
+        ArrayData::CsrMatrix(DynIndSparseMatrix::I64(x))
+        | ArrayData::CscMatrix(DynIndSparseMatrix::I64(x)) => {
+            DynIndSparseMatrix::I64(each_variant!(x, DynSparseMatrix, sparse_select)).into()
+        }
+        _ => unimplemented!(
+            "the strategies only generate dense arrays and i64-indexed sparse matrices"
+        ),
+    }
+}
+
+fn dense_select<T: Clone>(arr: &ArrayD<T>, select: &[SelectInfoElem]) -> ArrayD<T> {
+    let mut result = arr.clone();
+    for (axis, &dim) in arr.shape().iter().enumerate() {
+        let idx = SelectInfoElemBounds::new(&select[axis], dim).to_vec();
+        result = ndarray::ArrayRef::select(&result, Axis(axis), &idx);
+    }
+    result
+}
+
+/// Looks up every selected entry, building the result lane by lane.
+fn sparse_select<N: Clone, I: SpIndex>(
+    mat: &CsMatI<N, I, u64>,
+    select: &[SelectInfoElem],
+) -> CsMatI<N, I, u64> {
+    let rows = SelectInfoElemBounds::new(&select[0], mat.rows()).to_vec();
+    let cols = SelectInfoElemBounds::new(&select[1], mat.cols()).to_vec();
+    let (outer, inner) = if mat.is_csr() {
+        (&rows, &cols)
+    } else {
+        (&cols, &rows)
+    };
+    let (mut indptr, mut indices, mut data) = (vec![0u64], Vec::new(), Vec::new());
+    for &o in outer {
+        for (i, &n) in inner.iter().enumerate() {
+            let (r, c) = if mat.is_csr() { (o, n) } else { (n, o) };
+            if let Some(v) = mat.get(r, c) {
+                indices.push(I::from_usize(i));
+                data.push(v.clone());
+            }
+        }
+        indptr.push(indices.len() as u64);
+    }
+    let shape = (rows.len(), cols.len());
+    if mat.is_csr() {
+        CsMatI::new(shape, indptr, indices, data)
+    } else {
+        CsMatI::new_csc(shape, indptr, indices, data)
+    }
 }
 
 pub fn array_chunks(

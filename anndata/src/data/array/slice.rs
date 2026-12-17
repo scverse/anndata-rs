@@ -646,9 +646,7 @@ impl SliceBounds {
     }
 
     pub(crate) fn len(&self) -> usize {
-        let step = self.step.unsigned_abs();
-        let span = self.end - self.start;
-        if span == 0 { 0 } else { span.div_ceil(step) }
+        (self.end - self.start).div_ceil(self.step.unsigned_abs())
     }
 
     pub(crate) fn index(&self, i: usize) -> usize {
@@ -735,14 +733,7 @@ fn _unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>,
 #[macro_export]
 macro_rules! s{
     ( $( $x:expr ),* ) => {
-        {
-            let mut temp_vec = Vec::new();
-            $(
-                temp_vec.push($crate::data::SelectInfoElem::from($x));
-            )*
-            $crate::data::SelectInfo(temp_vec)
-        }
-
+        $crate::data::SelectInfo(vec![$($crate::data::SelectInfoElem::from($x)),*])
     };
 }
 

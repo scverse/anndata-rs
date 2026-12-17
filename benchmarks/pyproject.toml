@@ -5,7 +5,7 @@ requires = [ "hatchling" ]
 [project]
 name = "anndata-rs-benchmarks"
 version = "0.0.0"
-description = "Reference benchmarks comparing anndata-rs against the native Python anndata/scipy stack."
+description = "Native Python anndata/scipy reference numbers for the anndata-test-utils benchmarks."
 requires-python = ">=3.11,<3.14"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
@@ -20,14 +20,9 @@ dependencies = [
   "pandas>=2.2,<3",
   "scipy>=1.11",
 ]
-# Building the Rust extension is slow; keep it opt-in via `uv sync --extra rust`.
-optional-dependencies.rust = [ "anndata-rs" ]
 scripts.bench-anndata = "anndata_rs_benchmarks.anndata_bench:main"
 scripts.bench-io = "anndata_rs_benchmarks.io_bench:main"
 scripts.bench-select = "anndata_rs_benchmarks.select_bench:main"
 
 [tool.hatch]
 build.targets.wheel.packages = [ "src/anndata_rs_benchmarks" ]
-
-[tool.uv]
-sources.anndata-rs = { path = "../python", editable = true }

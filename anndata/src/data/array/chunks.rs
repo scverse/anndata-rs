@@ -86,23 +86,21 @@ impl<B: Backend> CsrMatrixBuilder<B> {
             }
             if builder.num_cols.unwrap() == c {
                 builder.num_rows += mat.rows();
+                let (indptr, indices, data) = mat.into_raw_storage();
 
-                let ipt = mat.indptr();
-                let indptr = ipt.as_slice().unwrap();
-                let indices = mat.indices();
-                let data = mat.data();
-
-                indptr[..indptr.len() - 1].iter().for_each(|x| {
-                    builder.indptr.push(*x + builder.nnz);
-                });
-
+                builder
+                    .indptr
+                    .extend(indptr[..indptr.len() - 1].iter().map(|x| x + builder.nnz));
                 builder.nnz += *indptr.last().unwrap_or(&0);
 
-                builder.data.add(Array::from_vec(data.to_vec()).into())?;
-
+                builder.data.add(Array::from_vec(data).into())?;
                 builder.indices.extend(
                     0,
-                    Array::from_vec(indices.iter().map(|&x| x.to_i64().unwrap()).collect()).view(),
+                    indices
+                        .iter()
+                        .map(|x| x.to_i64().unwrap())
+                        .collect::<Array1<_>>()
+                        .view(),
                 )?;
 
                 Ok(())
@@ -327,59 +325,18 @@ impl ArrayChunk for DynCsrNonCanonical {
 }
 
 impl<T: BackendData> ArrayChunk for CsrNonCanonical<T> {
-    fn write_by_chunk<B, G, I>(mut iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
         G: GroupOp<B>,
     {
-        let mut group = location.new_group(name)?;
-        group.new_attr("encoding-type", "csr_matrix")?;
-        group.new_attr("encoding-version", "0.1.0")?;
-        group.new_attr("h5sparse_format", "csr")?;
-
-        let mut data: ExtendableDataset<B, T> =
-            ExtendableDataset::with_capacity(&group, "data", 1000.into())?;
-        let mut indices: ExtendableDataset<B, i64> =
-            ExtendableDataset::with_capacity(&group, "indices", 1000.into())?;
-        let mut indptr: Vec<i64> = Vec::new();
-        let mut num_rows = 0;
-        let mut num_cols: Option<usize> = None;
-        let mut nnz = 0;
-
-        iter.try_for_each(|csr| {
-            let c = csr.ncols();
-            if num_cols.is_none() {
-                num_cols = Some(c);
-            }
-            if num_cols.unwrap() == c {
-                num_rows += csr.nrows();
-                let (indptr_, indices_, data_) = csr.csr_data();
-                indptr_[..indptr_.len() - 1]
-                    .iter()
-                    .for_each(|x| indptr.push(i64::try_from(*x).unwrap() + nnz));
-                nnz += *indptr_.last().unwrap_or(&0) as i64;
-                data.extend(0, ArrayView1::from_shape(data_.len(), data_)?)?;
-                indices.extend(
-                    0,
-                    ArrayView1::from_shape(indices_.len(), indices_)?
-                        .mapv(|x| i64::try_from(x).unwrap())
-                        .view(),
-                )
-            } else {
-                bail!("All matrices must have the same number of columns");
-            }
-        })?;
-
-        indices.finish()?;
-        data.finish()?;
-        indptr.push(nnz);
-        group.new_array_dataset("indptr", indptr.into(), get_default_write_config())?;
-        group.new_attr(
-            "shape",
-            [num_rows as u64, num_cols.unwrap_or(0) as u64].as_slice(),
-        )?;
-        Ok(DataContainer::Group(group))
+        let mut writer = CompressedWriter::new(location, name, true)?;
+        for csr in iter {
+            let (indptr, indices, data) = csr.csr_data();
+            writer.add(csr.nrows(), csr.ncols(), indptr, indices, data)?;
+        }
+        writer.finish()
     }
 }
 
@@ -449,32 +406,8 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
         let mut iter = iter.peekable();
         // An empty iterator writes an empty CSR matrix.
         let is_csr = iter.peek().is_none_or(|m| m.is_csr());
-        let (encoding, format) = if is_csr {
-            ("csr_matrix", "csr")
-        } else {
-            ("csc_matrix", "csc")
-        };
-
-        let mut group = location.new_group(name)?;
-        group.new_attr("encoding-type", encoding)?;
-        group.new_attr("encoding-version", "0.1.0")?;
-        group.new_attr("h5sparse_format", format)?;
-
-        let mut indptr: ExtendableDataset<B, u64> =
-            ExtendableDataset::with_capacity(&group, "indptr", 1000.into())?;
-        let mut data: ExtendableDataset<B, N> =
-            ExtendableDataset::with_capacity(&group, "data", 1000.into())?;
-        let mut indices: ExtendableDataset<B, T> =
-            ExtendableDataset::with_capacity(&group, "indices", 1000.into())?;
-
-        // Chunks are stacked along the outer (compressed) axis.
-        let mut num_outer = 0usize;
-        let mut num_inner: Option<usize> = None;
-        let mut nnz = 0;
-
-        let mut indptr_workspace: Vec<u64> = Vec::new();
-
-        iter.try_for_each(|mat| {
+        let mut writer = CompressedWriter::new(location, name, is_csr)?;
+        for mat in iter {
             if mat.is_csr() != is_csr {
                 bail!("All matrices must have the same layout for now!");
             }
@@ -483,40 +416,91 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
             } else {
                 (mat.cols(), mat.rows())
             };
-            if *num_inner.get_or_insert(inner) != inner {
-                bail!(
-                    "All matrices must have the same number of {}",
-                    if is_csr { "columns" } else { "rows" }
-                );
-            }
-            num_outer += outer;
+            let indptr = mat.indptr();
+            writer.add(
+                outer,
+                inner,
+                indptr.raw_storage(),
+                mat.indices(),
+                mat.data(),
+            )?;
+        }
+        writer.finish()
+    }
+}
 
-            let in_ptr_raw = mat.indptr();
-            let indptr_ = in_ptr_raw.raw_storage();
-            indptr_workspace.clear();
-            indptr_workspace.extend(indptr_[..indptr_.len() - 1].iter().map(|&x| x + nnz));
-            indptr.extend(0, ArrayView1::from(&indptr_workspace))?;
-            nnz += *indptr_.last().unwrap_or(&0);
-            data.extend(0, ArrayView1::from(mat.data()))?;
-            indices.extend(0, ArrayView1::from(mat.indices()))?;
-            Ok(())
-        })?;
+/// Writes CSR or CSC chunks stacked along the outer (compressed) axis.
+struct CompressedWriter<B: Backend, N, T> {
+    group: B::Group,
+    is_csr: bool,
+    indptr: ExtendableDataset<B, u64>,
+    indices: ExtendableDataset<B, T>,
+    data: ExtendableDataset<B, N>,
+    num_outer: usize,
+    num_inner: Option<usize>,
+    nnz: u64,
+    indptr_workspace: Vec<u64>,
+}
 
-        // Write the final nnz value for indptr
-        indptr_workspace.clear();
-        indptr_workspace.push(nnz);
-        indptr.extend(0, ArrayView1::from(&indptr_workspace))?;
-        indptr.finish()?;
-        indices.finish()?;
-        data.finish()?;
+impl<B: Backend, N: BackendData, T: BackendData> CompressedWriter<B, N, T> {
+    fn new<G: GroupOp<B>>(location: &G, name: &str, is_csr: bool) -> Result<Self> {
+        let format = if is_csr { "csr" } else { "csc" };
+        let mut group = location.new_group(name)?;
+        group.new_attr("encoding-type", format!("{format}_matrix").as_str())?;
+        group.new_attr("encoding-version", "0.1.0")?;
+        group.new_attr("h5sparse_format", format)?;
+        Ok(Self {
+            indptr: ExtendableDataset::with_capacity(&group, "indptr", 1000.into())?,
+            indices: ExtendableDataset::with_capacity(&group, "indices", 1000.into())?,
+            data: ExtendableDataset::with_capacity(&group, "data", 1000.into())?,
+            group,
+            is_csr,
+            num_outer: 0,
+            num_inner: None,
+            nnz: 0,
+            indptr_workspace: Vec::new(),
+        })
+    }
 
-        let (outer, inner) = (num_outer as u64, num_inner.unwrap_or(0) as u64);
-        let shape = if is_csr {
+    /// Append a chunk with `outer` lanes; its `indptr` must start at 0.
+    fn add(
+        &mut self,
+        outer: usize,
+        inner: usize,
+        indptr: &[u64],
+        indices: &[T],
+        data: &[N],
+    ) -> Result<()> {
+        if *self.num_inner.get_or_insert(inner) != inner {
+            bail!(
+                "All matrices must have the same number of {}",
+                if self.is_csr { "columns" } else { "rows" }
+            );
+        }
+        self.num_outer += outer;
+        self.indptr_workspace.clear();
+        self.indptr_workspace
+            .extend(indptr[..indptr.len() - 1].iter().map(|&x| x + self.nnz));
+        self.indptr
+            .extend(0, ArrayView1::from(&self.indptr_workspace))?;
+        self.nnz += indptr.last().copied().unwrap_or(0);
+        self.data.extend(0, ArrayView1::from(data))?;
+        self.indices.extend(0, ArrayView1::from(indices))?;
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<DataContainer<B>> {
+        self.indptr.extend(0, ArrayView1::from(&[self.nnz]))?;
+        self.indptr.finish()?;
+        self.indices.finish()?;
+        self.data.finish()?;
+        let (outer, inner) = (self.num_outer as u64, self.num_inner.unwrap_or(0) as u64);
+        let shape = if self.is_csr {
             [outer, inner]
         } else {
             [inner, outer]
         };
-        group.new_attr("shape", shape.as_slice())?;
-        Ok(DataContainer::Group(group))
+        self.group.new_attr("shape", shape.as_slice())?;
+        Ok(DataContainer::Group(self.group))
     }
 }

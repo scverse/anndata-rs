@@ -3,7 +3,11 @@ use anndata::data::{
 };
 use ndarray::ArrayD;
 use numpy::{IntoPyArray, PyArrayMethods, PyReadonlyArrayDyn};
-use pyo3::{IntoPyObjectExt, prelude::*};
+use pyo3::{
+    IntoPyObjectExt,
+    exceptions::{PyTypeError, PyValueError},
+    prelude::*,
+};
 use sprs::CsMatI;
 
 macro_rules! proc_py_numeric {
@@ -53,7 +57,11 @@ macro_rules! proc_py_numeric {
                 let x: $ty_anno<bool $(, $($gen),*)?> = $data;
                 x.into()
             }
-            other => panic!("converting python type '{}' is not supported", other),
+            other => {
+                return Err(PyTypeError::new_err(format!(
+                    "converting python type '{other}' is not supported"
+                )))
+            }
         }
     };
 }
@@ -95,6 +103,14 @@ fn data_vec<T: numpy::Element>(data: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
 
 /// Convert a canonical scipy `csr_matrix` (`csr`) or `csc_matrix`.
 pub(super) fn to_sparse(ob: &Bound<'_, PyAny>, csr: bool) -> PyResult<DynIndSparseMatrix> {
+    // sprs requires sorted indices, scipy doesn't
+    let sorted;
+    let ob = if ob.getattr("has_sorted_indices")?.extract()? {
+        ob
+    } else {
+        sorted = ob.call_method0("sorted_indices")?;
+        &sorted
+    };
     let shape: (usize, usize) = ob.getattr("shape")?.extract()?;
     let indptr: Vec<u64> = astype(&ob.getattr("indptr")?, "uint64")?;
     let indices = ob.getattr("indices")?;
@@ -111,10 +127,11 @@ pub(super) fn to_sparse(ob: &Bound<'_, PyAny>, csr: bool) -> PyResult<DynIndSpar
                 {
                     let data = data_vec(&data)?;
                     if csr {
-                        CsMatI::new(shape, indptr, indices, data)
+                        CsMatI::try_new(shape, indptr, indices, data)
                     } else {
-                        CsMatI::new_csc(shape, indptr, indices, data)
+                        CsMatI::try_new_csc(shape, indptr, indices, data)
                     }
+                    .map_err(|(.., e)| PyValueError::new_err(e.to_string()))?
                 },
                 CsMatI,
                 $ix,
@@ -212,7 +229,7 @@ pub(super) fn sparse_to_py<'py>(
                 DynSparseMatrix::F32(m) => helper(m, py),
                 DynSparseMatrix::F64(m) => helper(m, py),
                 DynSparseMatrix::Bool(m) => helper(m, py),
-                DynSparseMatrix::String(_) => todo!(),
+                DynSparseMatrix::String(_) => Err(no_string_sparse()),
             }
         };
     }
@@ -250,6 +267,10 @@ pub(super) fn csr_noncanonical_to_py<'py>(
         DynCsrNonCanonical::F32(csr) => helper(csr, py),
         DynCsrNonCanonical::F64(csr) => helper(csr, py),
         DynCsrNonCanonical::Bool(csr) => helper(csr, py),
-        DynCsrNonCanonical::String(_) => todo!(),
+        DynCsrNonCanonical::String(_) => Err(no_string_sparse()),
     }
+}
+
+fn no_string_sparse() -> PyErr {
+    PyTypeError::new_err("scipy.sparse does not support string matrices")
 }

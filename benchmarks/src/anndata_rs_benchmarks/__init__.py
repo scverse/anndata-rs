@@ -1,1 +1,1 @@
-"""Reference benchmarks comparing anndata-rs against the native Python stack."""
+"""Native Python anndata/scipy reference numbers for the anndata-test-utils benchmarks."""
