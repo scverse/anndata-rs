@@ -25,21 +25,15 @@ This is a Cargo workspace containing the following main crates:
 
 ## Building and Running
 
-### Rust
-Standard Cargo commands apply from the workspace root:
-*   `cargo build` / `cargo build --release`
-*   `cargo test`
+Common tasks are [`just`](https://just.systems/) recipes in the workspace root (`just` lists them):
+*   `just venv`: build the Python package (`anndata_rs`, built with `maturin`) into `.venv/`, including type stubs.
+    Plain `maturin develop` skips the stubs, so prefer this.
+*   `just test`: run Rust (`just test-rs`, i.e. `cargo test`) and Python tests (`just test-py`, i.e. `pytest` on `python/tests/`).
+*   `just lint`: run all formatters and linters (ruff, pyproject-fmt, `cargo fmt`, clippy) via [`prek`](https://prek.j178.dev/).
+*   `just docs`: build the Python docs.
 
-### Python
-The Python bindings are built using `maturin`.
-*   To build the Python extension in development mode, navigate to the `python/` directory or use maturin from the root:
-    ```bash
-    maturin develop
-    ```
-*   Python tests are located in `python/tests/` and use `pytest` and `hypothesis`.
-    ```bash
-    cd python && pytest
-    ```
+Clippy (the prek hook and rust-analyzer) uses `target/clippy/`, not `target/`:
+maturin sets `PYO3_*` environment variables, so sharing a target dir would make each rebuild pyo3 and everything depending on it.
 
 ## Development Conventions
 

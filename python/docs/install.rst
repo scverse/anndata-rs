@@ -32,9 +32,10 @@ Clone the repository and install from the ``python`` package directory:
     cd anndata-rs/python
     pip install .
 
-Development installs can also use maturin:
+For development, install `just <https://just.systems/>`_ and `uv <https://docs.astral.sh/uv/>`_,
+then build a development install with type stubs into ``.venv/`` (rerun after changing Rust code):
 
 ::
 
-    cd anndata-rs/python
-    maturin develop
+    cd anndata-rs
+    just venv
