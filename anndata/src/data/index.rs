@@ -13,9 +13,8 @@ use std::{collections::HashMap, ops::Range};
 use super::SelectInfoElemBounds;
 
 #[derive(Clone, Debug)]
-#[allow(clippy::large_enum_variant)]
 pub enum Index {
-    Intervals(NamedIntervals),
+    Intervals(Box<NamedIntervals>),
     List(List<String>),
     Range(Range<usize>),
 }
@@ -163,7 +162,7 @@ impl FromIterator<String> for Index {
 
 impl<S: Into<String>> FromIterator<(S, Interval)> for Index {
     fn from_iter<T: IntoIterator<Item = (S, Interval)>>(iter: T) -> Self {
-        Self::Intervals(NamedIntervals::from_iter(iter))
+        Self::Intervals(Box::new(NamedIntervals::from_iter(iter)))
     }
 }
 
@@ -210,7 +209,7 @@ impl NamedIntervals {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.accum_length.len() == 0
+        self.accum_length.is_empty()
     }
 }
 
@@ -261,7 +260,7 @@ impl Interval {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.start >= self.end
+        self.len() == 0
     }
 
     fn slice(&self, start: usize, end: usize) -> Self {
@@ -446,6 +445,10 @@ impl VecVecIndex {
     /// The total number of elements
     pub fn len(&self) -> usize {
         *self.0.last().unwrap_or(&0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
