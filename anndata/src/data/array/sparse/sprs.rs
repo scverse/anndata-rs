@@ -145,10 +145,11 @@ impl<N, T: SpIndex> HasShape for CsMatI<N, T, u64> {
 
 impl<N: BackendData, T: BackendData + SpIndex> Element for CsMatI<N, T, u64> {
     fn data_type(&self) -> crate::backend::DataType {
+        let (dtype, index_dtype) = (N::DTYPE, T::DTYPE);
         if self.is_csr() {
-            DataType::CsrMatrix(N::DTYPE, T::DTYPE)
+            DataType::CsrMatrix { dtype, index_dtype }
         } else {
-            DataType::CscMatrix(N::DTYPE, T::DTYPE)
+            DataType::CscMatrix { dtype, index_dtype }
         }
     }
 
@@ -685,7 +686,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
         let data_type = container.encoding_type()?;
 
         match data_type {
-            DataType::CsrMatrix(_, _) | DataType::CscMatrix(_, _) => {
+            DataType::CsrMatrix { .. } | DataType::CscMatrix { .. } => {
                 let selection = [
                     info.first()
                         .map(|x| x.as_ref().clone())
@@ -700,7 +701,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                 }
 
                 let shape = Self::get_shape(container)?;
-                let major_axis = if let DataType::CsrMatrix(_, _) = data_type {
+                let major_axis = if let DataType::CsrMatrix { .. } = data_type {
                     0
                 } else {
                     1

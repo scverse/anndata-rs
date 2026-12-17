@@ -329,16 +329,14 @@ impl<B: Backend> DataContainer<B> {
             "categorical" => DataType::Categorical,
             "string-array" => DataType::Array(ScalarType::String),
             "array" => DataType::Array(self.as_dataset()?.dtype()?),
-            "csc_matrix" => {
-                let ty = self.as_group()?.open_dataset("data")?.dtype()?;
-                let tp = self.as_group()?.open_dataset("indices")?.dtype()?;
-                DataType::CscMatrix(ty, tp)
-            }
-            "csr_matrix" => {
-                let ty = self.as_group()?.open_dataset("data")?.dtype()?;
-                let tp = self.as_group()?.open_dataset("indices")?.dtype()?;
-                DataType::CsrMatrix(ty, tp)
-            }
+            "csc_matrix" => DataType::CscMatrix {
+                dtype: self.as_group()?.open_dataset("data")?.dtype()?,
+                index_dtype: self.as_group()?.open_dataset("indices")?.dtype()?,
+            },
+            "csr_matrix" => DataType::CsrMatrix {
+                dtype: self.as_group()?.open_dataset("data")?.dtype()?,
+                index_dtype: self.as_group()?.open_dataset("indices")?.dtype()?,
+            },
             "dataframe" => DataType::DataFrame,
             "mapping" | "dict" => DataType::Mapping,
             "nullable-integer" | "nullable-boolean" => DataType::NullableArray,

@@ -315,7 +315,7 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Readabl
         B: Backend,
         S: AsRef<SelectInfoElem>,
     {
-        if let DataType::CsrMatrix(ty, _) = container.encoding_type()? {
+        if let DataType::CsrMatrix { dtype: ty, .. } = container.encoding_type()? {
             macro_rules! fun {
                 ($variant:ident) => {
                     CsrNonCanonical::<$variant, I>::read_select(container, info).map(Into::into)
@@ -514,7 +514,10 @@ impl<N: Clone, Ix: sprs::SpIndex> From<&TriMatI<N, Ix>> for CsrNonCanonical<N, I
 
 impl<N: BackendData, I: sprs::SpIndex + BackendData> Element for CsrNonCanonical<N, I> {
     fn data_type(&self) -> DataType {
-        DataType::CsrMatrix(N::DTYPE, I::DTYPE)
+        DataType::CsrMatrix {
+            dtype: N::DTYPE,
+            index_dtype: I::DTYPE,
+        }
     }
 
     fn metadata(&self) -> MetaData {

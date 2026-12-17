@@ -9,8 +9,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum DataType {
     Array(ScalarType),
-    CsrMatrix(ScalarType, ScalarType),
-    CscMatrix(ScalarType, ScalarType),
+    /// Named fields, so value and index dtype can't be mixed up
+    CsrMatrix {
+        dtype: ScalarType,
+        index_dtype: ScalarType,
+    },
+    CscMatrix {
+        dtype: ScalarType,
+        index_dtype: ScalarType,
+    },
 
     DataFrame,
     Mapping,
@@ -23,8 +30,7 @@ impl DataType {
     pub fn scalar_type(&self) -> Option<ScalarType> {
         match self {
             DataType::Array(t) => Some(*t),
-            DataType::CsrMatrix(t, _) => Some(*t),
-            DataType::CscMatrix(t, _) => Some(*t),
+            DataType::CsrMatrix { dtype, .. } | DataType::CscMatrix { dtype, .. } => Some(*dtype),
             DataType::Scalar(t) => Some(*t),
             _ => None,
         }
@@ -36,8 +42,12 @@ impl Display for DataType {
         match self {
             DataType::Array(t) => write!(f, "Array({t})"),
             DataType::Categorical => write!(f, "Categorical"),
-            DataType::CsrMatrix(t, i) => write!(f, "CsrMatrix({t}, {i})"),
-            DataType::CscMatrix(t, i) => write!(f, "CscMatrix({t}, {i})"),
+            DataType::CsrMatrix { dtype, index_dtype } => {
+                write!(f, "CsrMatrix({dtype}, index: {index_dtype})")
+            }
+            DataType::CscMatrix { dtype, index_dtype } => {
+                write!(f, "CscMatrix({dtype}, index: {index_dtype})")
+            }
             DataType::DataFrame => write!(f, "DataFrame"),
             DataType::Scalar(t) => write!(f, "Scalar({t})"),
             DataType::Mapping => write!(f, "Mapping"),

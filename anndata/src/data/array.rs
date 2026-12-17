@@ -297,15 +297,15 @@ impl Readable for ArrayData {
                 DynArray::read(container).map(ArrayData::Array)
             }
             // fall back for CSR data that sprs rejects (e.g. duplicate indices)
-            DataType::CsrMatrix(value_dtype, index_dtype) => {
-                DynIndSparseMatrix::read_with_types(container, value_dtype, index_dtype)
+            DataType::CsrMatrix { dtype, index_dtype } => {
+                DynIndSparseMatrix::read_with_types(container, dtype, index_dtype)
                     .map(ArrayData::CsrMatrix)
                     .or_else(|_| {
                         DynCsrNonCanonical::read(container).map(ArrayData::CsrNonCanonical)
                     })
             }
-            DataType::CscMatrix(value_dtype, index_dtype) => {
-                DynIndSparseMatrix::read_with_types(container, value_dtype, index_dtype)
+            DataType::CscMatrix { dtype, index_dtype } => {
+                DynIndSparseMatrix::read_with_types(container, dtype, index_dtype)
                     .map(ArrayData::CscMatrix)
             }
             DataType::DataFrame => DataFrame::read(container).map(ArrayData::DataFrame),
@@ -462,8 +462,8 @@ impl ReadableArray for ArrayData {
     fn get_shape<B: Backend>(container: &DataContainer<B>) -> Result<Shape> {
         match container.encoding_type()? {
             DataType::Categorical | DataType::Array(_) => DynArray::get_shape(container),
-            DataType::CsrMatrix(_, _) => DynIndSparseMatrix::get_shape(container),
-            DataType::CscMatrix(_, _) => DynIndSparseMatrix::get_shape(container),
+            DataType::CsrMatrix { .. } => DynIndSparseMatrix::get_shape(container),
+            DataType::CscMatrix { .. } => DynIndSparseMatrix::get_shape(container),
             DataType::DataFrame => DataFrame::get_shape(container),
             ty => bail!("Cannot read shape information from type '{ty}'"),
         }
@@ -479,12 +479,12 @@ impl ReadableArray for ArrayData {
                 DynArray::read_select(container, info).map(ArrayData::Array)
             }
             // Like `read`: fall back for CSR data that sprs rejects
-            DataType::CsrMatrix(_, _) => DynIndSparseMatrix::read_select(container, info)
+            DataType::CsrMatrix { .. } => DynIndSparseMatrix::read_select(container, info)
                 .map(ArrayData::CsrMatrix)
                 .or_else(|_| {
                     DynCsrNonCanonical::read_select(container, info).map(ArrayData::CsrNonCanonical)
                 }),
-            DataType::CscMatrix(_, _) => {
+            DataType::CscMatrix { .. } => {
                 DynIndSparseMatrix::read_select(container, info).map(ArrayData::CscMatrix)
             }
             DataType::DataFrame => {

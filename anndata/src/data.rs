@@ -164,8 +164,8 @@ impl Readable for Data {
             DataType::Categorical
             | DataType::Array(_)
             | DataType::DataFrame
-            | DataType::CscMatrix(_, _)
-            | DataType::CsrMatrix(_, _) => ArrayData::read(container).map(|x| x.into()),
+            | DataType::CscMatrix { .. }
+            | DataType::CsrMatrix { .. } => ArrayData::read(container).map(|x| x.into()),
             DataType::Scalar(_) => DynScalar::read(container).map(|x| x.into()),
             DataType::Mapping => Mapping::read(container).map(|x| x.into()),
             DataType::NullableArray => bail!("Cannot read NullableArray into Data"),

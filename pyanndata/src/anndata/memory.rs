@@ -662,9 +662,15 @@ impl ArrayElemOp for ArrayElem<'_> {
         if isinstance_of_arr(&self.0).unwrap_or(false) {
             Some(DataType::Array(scalar_type))
         } else if isinstance_of_csr(&self.0).unwrap_or(false) {
-            Some(DataType::CsrMatrix(scalar_type, ScalarType::U64))
+            Some(DataType::CsrMatrix {
+                dtype: scalar_type,
+                index_dtype: ScalarType::U64,
+            })
         } else if isinstance_of_csc(&self.0).unwrap_or(false) {
-            Some(DataType::CscMatrix(scalar_type, ScalarType::U64))
+            Some(DataType::CscMatrix {
+                dtype: scalar_type,
+                index_dtype: ScalarType::U64,
+            })
         } else {
             None
         }
