@@ -8,6 +8,7 @@ use ndarray::{Array, CowArray, Dimension, Ix0, IxDyn, arr0};
 use serde::Deserialize;
 pub use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -357,4 +358,20 @@ impl<B: Backend> DataContainer<B> {
             _ => bail!("Expecting Dataset"),
         }
     }
+}
+
+/// Open every child of `group` in parallel and convert it with `f`.
+pub fn read_containers<B: Backend, T: Send>(
+    group: &B::Group,
+    f: impl Fn(DataContainer<B>) -> Result<T> + Sync + Send,
+) -> Result<HashMap<String, T>> {
+    use rayon::prelude::*;
+    group
+        .list()?
+        .into_par_iter()
+        .map(|k| {
+            let v = f(DataContainer::open(group, &k)?)?;
+            Ok((k, v))
+        })
+        .collect()
 }

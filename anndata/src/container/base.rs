@@ -483,14 +483,7 @@ impl<B: Backend> InnerArrayElem<B> {
         S: AsRef<SelectInfoElem>,
     {
         let ndim = self.shape().ndim();
-        let full = SelectInfoElem::full();
-        if selection
-            .iter()
-            .map(|x| x.as_ref())
-            .chain(std::iter::repeat(&full))
-            .take(ndim)
-            .all(|x| x.is_full())
-        {
+        if selection.iter().take(ndim).all(|x| x.as_ref().is_full()) {
             self.data()
         } else {
             match self.element.as_ref() {

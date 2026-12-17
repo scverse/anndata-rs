@@ -1,8 +1,5 @@
 use crate::{
-    ElemCollectionOp,
-    backend::{AttributeOp, Backend, DataContainer, GroupOp},
-    container::base::*,
-    data::*,
+    ElemCollectionOp, backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers}, container::base::*, data::*,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -141,18 +138,10 @@ impl<B: Backend> ElemCollection<B> {
     }
 
     pub fn new(container: B::Group) -> Result<Self> {
-        use rayon::prelude::*;
-        let keys = container.list()?;
-        let data: Result<HashMap<_, _>> = keys
-            .into_par_iter()
-            .map(|k| {
-                let v = crate::backend::DataContainer::open(&container, &k)?;
-                Ok((k, Elem::try_from(v)?))
-            })
-            .collect();
+        let data = read_containers(&container, Elem::try_from)?;
         let collection = InnerElemCollection {
             container,
-            data: data?,
+            data,
         };
         Ok(Self(Slot::new(collection)))
     }
@@ -545,15 +534,7 @@ impl<B: Backend> AxisArrays<B> {
         dim2: Option<&Dim>,
         indexed_axis: Option<IndexedAxis>,
     ) -> Result<Self> {
-        use rayon::prelude::*;
-        let keys = group.list()?;
-        let data: HashMap<_, _> = keys
-            .into_par_iter()
-            .map(|k| {
-                let v = crate::backend::DataContainer::open(&group, &k).unwrap();
-                (k, ArrayElem::try_from(v).unwrap())
-            })
-            .collect();
+        let data = read_containers(&group, ArrayElem::try_from)?;
 
         // Get shapes of arrays
         let shapes = data
