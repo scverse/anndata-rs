@@ -1,0 +1,13 @@
+# https://docs.astral.sh/ruff/configuration/
+# shared by python/ and benchmarks/ (keep `[tool.ruff]` out of their pyproject.toml, it would shadow this file)
+target-version = "py310"
+# not ".": the Rust crate dir `anndata/` would make isort treat the `anndata` package as first-party
+src = [ "benchmarks/src" ]
+
+[format]
+# for hugging brackets: `f([` … `])` instead of one line per bracket
+preview = true
+
+[lint]
+ignore = [ "C408" ]
+isort.known-first-party = [ "anndata_rs" ]

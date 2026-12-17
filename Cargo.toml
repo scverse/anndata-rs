@@ -28,3 +28,5 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# inlining drops most of the ~1.4M monomorphized polars symbols that made the dev .so ~1 GB
+opt-level = 1

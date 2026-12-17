@@ -9,8 +9,6 @@ compared against the part that actually corresponds to them.
 
 from __future__ import annotations
 
-import time
-
 import anndata as ad
 import numpy as np
 import pandas as pd
@@ -21,7 +19,11 @@ from .select_bench import bench_param, make_csr, time_it
 def build_adata(rows: int, cols: int, per_row: int) -> ad.AnnData:
     csr = make_csr(rows, cols, per_row)
     obs = pd.DataFrame(
-        {"cell_type": pd.Categorical(np.repeat(["a", "b", "c", "d"], rows // 4 + 1)[:rows])},
+        {
+            "cell_type": pd.Categorical(
+                np.repeat(["a", "b", "c", "d"], rows // 4 + 1)[:rows]
+            )
+        },
         index=[f"cell_{i}" for i in range(rows)],
     )
     var = pd.DataFrame(

@@ -5,19 +5,25 @@ This demonstrates how to configure compression and block size
 for dataset writes using thread-local configuration.
 """
 
-import anndata_rs
-import numpy as np
 import uuid
 from pathlib import Path
+
 import anndata as ad
+import numpy as np
+
+import anndata_rs
+
 
 def h5ad(dir=Path("./")):
     dir.mkdir(exist_ok=True)
     return str(dir / Path(str(uuid.uuid4()) + ".h5ad"))
 
+
 def test_config():
     def_config = anndata_rs.get_write_options()
-    print(f"Compression: {def_config['compression']}, Block size: {def_config['block_size']}")
+    print(
+        f"Compression: {def_config['compression']}, Block size: {def_config['block_size']}"
+    )
 
     # Example 2: Set Gzip compression with custom block size
     anndata_rs.set_write_options({
@@ -44,6 +50,7 @@ def test_config():
     anndata_rs.set_write_options(def_config)
     config = anndata_rs.get_write_options()
     assert config == def_config
+
 
 def test_compression(tmp_path):
     filename = h5ad(tmp_path)

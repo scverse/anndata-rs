@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 import scipy
@@ -31,9 +31,7 @@ def make_csr(rows: int, cols: int, per_row: int) -> sp.csr_matrix:
     indptr = np.zeros(rows + 1, dtype=np.int64)
     np.cumsum(counts, out=indptr[1:])
     indices = np.concatenate(indices_per_row).astype(np.int32)
-    data = np.concatenate(
-        [np.arange(c, dtype=np.float32) for c in counts]
-    )
+    data = np.concatenate([np.arange(c, dtype=np.float32) for c in counts])
     return sp.csr_matrix((data, indices, indptr), shape=(rows, cols))
 
 
