@@ -1,5 +1,4 @@
 use crate::backend::{AttributeOp, Backend, BackendData, DataContainer, GroupOp, ScalarType};
-use crate::data::SparseMatrixLayoutE;
 use crate::data::{ArrayData, Element, array::DynArray, array::utils::ExtendableDataset};
 use crate::{ArrayElem, Selectable};
 
@@ -223,12 +222,7 @@ impl<B: Backend> ArrayBuilder<B> {
 }
 
 pub trait ArrayChunk: Selectable {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -236,12 +230,7 @@ pub trait ArrayChunk: Selectable {
 }
 
 impl ArrayChunk for ArrayData {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        _format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -250,34 +239,22 @@ impl ArrayChunk for ArrayData {
         let mut iter = iter.peekable();
         match iter.peek().context("input iterator is empty")? {
             ArrayData::Array(_) => {
-                DynArray::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name, None)
+                DynArray::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
             }
-            ArrayData::CsrMatrix(_) | ArrayData::CsrNonCanonical(_) => {
+            ArrayData::CsrMatrix(_) | ArrayData::CsrNonCanonical(_) | ArrayData::CscMatrix(_) => {
                 DynIndSparseMatrix::write_by_chunk(
                     iter.map(|x| x.try_into().unwrap()),
                     location,
                     name,
-                    Some(SparseMatrixLayoutE::CSR),
                 )
             }
-            ArrayData::CscMatrix(_) => DynIndSparseMatrix::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-                Some(SparseMatrixLayoutE::CSC),
-            ),
             ArrayData::DataFrame(_) => todo!(),
         }
     }
 }
 
 impl ArrayChunk for DynArray {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        _format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -292,12 +269,7 @@ impl ArrayChunk for DynArray {
             .expect("Dyn* types always have a scalar type");
         macro_rules! fun {
             ($ty:ty) => {
-                ArrayD::<$ty>::write_by_chunk(
-                    iter.map(|x| x.try_into().unwrap()),
-                    location,
-                    name,
-                    None,
-                )
+                ArrayD::<$ty>::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)
@@ -305,12 +277,7 @@ impl ArrayChunk for DynArray {
 }
 
 impl<D: RemoveAxis, T: BackendData> ArrayChunk for Array<T, D> {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        _format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -342,12 +309,7 @@ impl<D: RemoveAxis, T: BackendData> ArrayChunk for Array<T, D> {
 }
 
 impl ArrayChunk for DynCsrNonCanonical {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        _format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -366,7 +328,6 @@ impl ArrayChunk for DynCsrNonCanonical {
                     iter.map(|x| x.try_into().unwrap()),
                     location,
                     name,
-                    None,
                 )
             };
         }
@@ -375,12 +336,7 @@ impl ArrayChunk for DynCsrNonCanonical {
 }
 
 impl<T: BackendData> ArrayChunk for CsrNonCanonical<T> {
-    fn write_by_chunk<B, G, I>(
-        mut iter: I,
-        location: &G,
-        name: &str,
-        _format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(mut iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -437,12 +393,7 @@ impl<T: BackendData> ArrayChunk for CsrNonCanonical<T> {
 }
 
 impl ArrayChunk for DynIndSparseMatrix {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -455,37 +406,31 @@ impl ArrayChunk for DynIndSparseMatrix {
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
             DynIndSparseMatrix::I32(_) => DynSparseMatrix::<i32>::write_by_chunk(
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
             DynIndSparseMatrix::I64(_) => DynSparseMatrix::<i64>::write_by_chunk(
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
             DynIndSparseMatrix::U16(_) => DynSparseMatrix::<u16>::write_by_chunk(
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
             DynIndSparseMatrix::U32(_) => DynSparseMatrix::<u32>::write_by_chunk(
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
             DynIndSparseMatrix::U64(_) => DynSparseMatrix::<u64>::write_by_chunk(
                 iter.map(|x| x.try_into().unwrap()),
                 location,
                 name,
-                format,
             ),
         }
     }
@@ -494,12 +439,7 @@ impl ArrayChunk for DynIndSparseMatrix {
 impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayChunk
     for DynSparseMatrix<T>
 {
-    fn write_by_chunk<B, G, I>(
-        iter: I,
-        location: &G,
-        name: &str,
-        format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
@@ -513,7 +453,6 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayChunk
                     iter.map(|x| x.try_into().unwrap()),
                     location,
                     name,
-                    format,
                 )
             };
         }
@@ -538,28 +477,19 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayChunk
 impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer + num::FromPrimitive>
     ArrayChunk for CsMatI<N, T, u64>
 {
-    fn write_by_chunk<B, G, I>(
-        mut iter: I,
-        location: &G,
-        name: &str,
-        format: Option<SparseMatrixLayoutE>,
-    ) -> Result<DataContainer<B>>
+    fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
         B: Backend,
         G: GroupOp<B>,
     {
-        let format = match format {
-            Some(f) => f,
-            None => bail!("Writing a sparse matrix requires passing a format type!"),
-        };
-
-        let (encoding, format) = match format {
-            SparseMatrixLayoutE::CSR => ("csr_matrix", "csr"),
-            SparseMatrixLayoutE::CSC => ("csc_matrix", "csc"),
-            _ => {
-                bail!("Writing a sparse matrix requires the type to be CSR or CSC, not {format:?}")
-            }
+        let mut iter = iter.peekable();
+        // An empty iterator writes an empty CSR matrix.
+        let is_csr = iter.peek().is_none_or(|m| m.is_csr());
+        let (encoding, format) = if is_csr {
+            ("csr_matrix", "csr")
+        } else {
+            ("csc_matrix", "csc")
         };
 
         let mut group = location.new_group(name)?;
@@ -574,90 +504,56 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
         let mut indices: ExtendableDataset<B, T> =
             ExtendableDataset::with_capacity(&group, "indices", 1000.into())?;
 
-        let mut num_rows = 0;
-        let mut num_cols: Option<usize> = None;
+        // Chunks are stacked along the outer (compressed) axis.
+        let mut num_outer = 0usize;
+        let mut num_inner: Option<usize> = None;
         let mut nnz = 0;
 
         let mut indptr_workspace: Vec<u64> = Vec::new();
 
         iter.try_for_each(|mat| {
-            if format != if mat.is_csr() { "csr" } else { "csc" } {
+            if mat.is_csr() != is_csr {
                 bail!("All matrices must have the same layout for now!");
             }
-
-            if format == "csc" {
-                let r = mat.rows();
-                if num_rows == 0 {
-                    num_rows = r;
-                } else if num_rows != r {
-                    bail!("All matrices must have the same number of rows");
-                }
-
-                let c = mat.cols();
-                let prev_cols = num_cols.unwrap_or(0);
-                num_cols = Some(prev_cols + c);
-
-                let in_ptr_raw = mat.indptr();
-                let (indptr_, indices_, data_) =
-                    (in_ptr_raw.raw_storage(), mat.indices(), mat.data());
-
-                indptr_workspace.clear();
-                indptr_workspace.extend(indptr_[..indptr_.len() - 1].iter().map(|&x| x + nnz));
-                indptr.extend(
-                    0,
-                    ArrayView1::from_shape(indptr_workspace.len(), &indptr_workspace)?,
-                )?;
-
-                nnz += *indptr_.last().unwrap_or(&0);
-
-                data.extend(0, ArrayView1::from_shape(data_.len(), data_)?)?;
-
-                indices.extend(0, ArrayView1::from_shape(indices_.len(), indices_)?)?;
-            } else if format == "csr" {
-                let c = mat.cols();
-                if num_cols.is_none() {
-                    num_cols = Some(c);
-                }
-                if num_cols.unwrap() == c {
-                    num_rows += mat.rows();
-                    let in_ptr_raw = mat.indptr();
-                    let (indptr_, indices_, data_) =
-                        (in_ptr_raw.raw_storage(), mat.indices(), mat.data());
-
-                    indptr_workspace.clear();
-                    indptr_workspace.extend(indptr_[..indptr_.len() - 1].iter().map(|&x| x + nnz));
-                    indptr.extend(
-                        0,
-                        ArrayView1::from_shape(indptr_workspace.len(), &indptr_workspace)?,
-                    )?;
-
-                    nnz += *indptr_.last().unwrap_or(&0);
-
-                    data.extend(0, ArrayView1::from_shape(data_.len(), data_)?)?;
-
-                    indices.extend(0, ArrayView1::from_shape(indices_.len(), indices_)?)?;
-                } else {
-                    bail!("All matrices must have the same number of columns");
-                }
+            let (outer, inner) = if is_csr {
+                (mat.rows(), mat.cols())
+            } else {
+                (mat.cols(), mat.rows())
+            };
+            if *num_inner.get_or_insert(inner) != inner {
+                bail!(
+                    "All matrices must have the same number of {}",
+                    if is_csr { "columns" } else { "rows" }
+                );
             }
+            num_outer += outer;
+
+            let in_ptr_raw = mat.indptr();
+            let indptr_ = in_ptr_raw.raw_storage();
+            indptr_workspace.clear();
+            indptr_workspace.extend(indptr_[..indptr_.len() - 1].iter().map(|&x| x + nnz));
+            indptr.extend(0, ArrayView1::from(&indptr_workspace))?;
+            nnz += *indptr_.last().unwrap_or(&0);
+            data.extend(0, ArrayView1::from(mat.data()))?;
+            indices.extend(0, ArrayView1::from(mat.indices()))?;
             Ok(())
         })?;
 
         // Write the final nnz value for indptr
         indptr_workspace.clear();
         indptr_workspace.push(nnz);
-        indptr.extend(
-            0,
-            ArrayView1::from_shape(indptr_workspace.len(), &indptr_workspace)?,
-        )?;
+        indptr.extend(0, ArrayView1::from(&indptr_workspace))?;
         indptr.finish()?;
         indices.finish()?;
         data.finish()?;
 
-        group.new_attr(
-            "shape",
-            [num_rows as u64, num_cols.unwrap_or(0) as u64].as_slice(),
-        )?;
+        let (outer, inner) = (num_outer as u64, num_inner.unwrap_or(0) as u64);
+        let shape = if is_csr {
+            [outer, inner]
+        } else {
+            [inner, outer]
+        };
+        group.new_attr("shape", shape.as_slice())?;
         Ok(DataContainer::Group(group))
     }
 }

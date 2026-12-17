@@ -490,8 +490,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         let mut obs_lock = self.n_obs.lock();
         let mut vars_lock = self.n_vars.lock();
         self.del_x()?;
-        let new_elem =
-            ArrayElem::try_from(ArrayChunk::write_by_chunk(iter, &self.file, "X", None)?)?;
+        let new_elem = ArrayElem::try_from(ArrayChunk::write_by_chunk(iter, &self.file, "X")?)?;
         let shape = new_elem.inner().shape().clone();
 
         match obs_lock.try_set(shape[0]).and(vars_lock.try_set(shape[1])) {

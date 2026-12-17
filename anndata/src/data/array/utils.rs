@@ -486,10 +486,13 @@ where
     }
 }
 
-pub fn to_csr_data<I, In, T>(iter: I, num_cols: usize) -> (usize, usize, Vec<u64>, Vec<u64>, Vec<T>)
+pub fn to_csr_data<I, In, Ix, T>(
+    iter: I,
+    num_cols: usize,
+) -> (usize, usize, Vec<u64>, Vec<Ix>, Vec<T>)
 where
     I: IntoIterator<IntoIter = In>,
-    In: ExactSizeIterator<Item = Vec<(u64, T)>>,
+    In: ExactSizeIterator<Item = Vec<(Ix, T)>>,
 {
     let rows = iter.into_iter();
     let num_rows = rows.len();

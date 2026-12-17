@@ -1,5 +1,8 @@
 use crate::{
-    ElemCollectionOp, backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers}, container::base::*, data::*,
+    ElemCollectionOp,
+    backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers},
+    container::base::*,
+    data::*,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -139,10 +142,7 @@ impl<B: Backend> ElemCollection<B> {
 
     pub fn new(container: B::Group) -> Result<Self> {
         let data = read_containers(&container, Elem::try_from)?;
-        let collection = InnerElemCollection {
-            container,
-            data,
-        };
+        let collection = InnerElemCollection { container, data };
         Ok(Self(Slot::new(collection)))
     }
 
@@ -394,7 +394,7 @@ impl<B: Backend> InnerAxisArrays<B> {
         if let Some(elem) = self.get(key) {
             elem.clear()?;
         }
-        let elem = ArrayChunk::write_by_chunk(data, &self.container, key, None)
+        let elem = ArrayChunk::write_by_chunk(data, &self.container, key)
             .with_context(|| format!("failed to write data to AxisArrays with key: '{key}'"))?;
         let elem = ArrayElem::try_from(elem)?;
 

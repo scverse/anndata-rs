@@ -1,5 +1,6 @@
 use anndata::concat::{JoinType, concat};
 use anndata::data::SelectInfoElem;
+use anndata::reader::MMReader;
 use anndata::{AnnData, AnnDataOp, ArrayElemOp, Backend, Selectable};
 use anndata_hdf5::H5;
 use anndata_test_utils as utils;
@@ -26,6 +27,26 @@ fn test_complex_dataframe() {
         let file = dir.join("test.zarr");
         let adata = AnnData::<H5>::open(H5::open(input).unwrap()).unwrap();
         adata.write::<Zarr, _>(file, None, None).unwrap();
+    });
+}
+
+/// Both read paths, including empty (incl. trailing) rows and a pattern matrix.
+#[test]
+fn test_read_mtx() {
+    with_tmp_dir(|dir| {
+        let mtx = dir.join("x.mtx");
+        let body = "%%MatrixMarket matrix coordinate pattern general\n4 4 3\n1 2\n1 4\n3 1\n";
+        std::fs::write(&mtx, body).unwrap();
+        let expected: CsMatI<f64, i64, u64> =
+            CsMatI::new((4, 4), vec![0, 2, 2, 3, 3], vec![1, 3, 0], vec![1.0; 3]);
+        for sorted in [false, true] {
+            let adata = AnnData::<H5>::new(dir.join(format!("{sorted}.h5ad"))).unwrap();
+            let reader = MMReader::from_path(&mtx).unwrap();
+            let reader = if sorted { reader.is_sorted() } else { reader };
+            reader.finish(&adata).unwrap();
+            let x: CsMatI<f64, i64, u64> = adata.x().get().unwrap().unwrap();
+            assert_eq!(x, expected, "sorted={sorted}");
+        }
     });
 }
 
