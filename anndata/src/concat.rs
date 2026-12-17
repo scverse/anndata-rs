@@ -289,28 +289,16 @@ fn index_array(
         ($variant:ident, $value:expr) => {{ DynSparseMatrix::$variant(index_csr(row_indices, col_indices, &$value)) }};
     }
 
+    macro_rules! fun_ind {
+        ($variant:ident, $value:expr) => {
+            DynIndSparseMatrix::$variant(crate::macros::dyn_map!($value, DynSparseMatrix, fun_csr))
+                .into()
+        };
+    }
+
     match arr {
         ArrayData::Array(x) => crate::macros::dyn_map!(x, DynArray, fun_array),
-        ArrayData::CsrMatrix(x) => match x {
-            DynIndSparseMatrix::I16(x) => {
-                DynIndSparseMatrix::I16(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-            DynIndSparseMatrix::I32(x) => {
-                DynIndSparseMatrix::I32(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-            DynIndSparseMatrix::I64(x) => {
-                DynIndSparseMatrix::I64(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-            DynIndSparseMatrix::U16(x) => {
-                DynIndSparseMatrix::U16(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-            DynIndSparseMatrix::U32(x) => {
-                DynIndSparseMatrix::U32(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-            DynIndSparseMatrix::U64(x) => {
-                DynIndSparseMatrix::U64(crate::macros::dyn_map!(x, DynSparseMatrix, fun_csr)).into()
-            }
-        },
+        ArrayData::CsrMatrix(x) => crate::macros::dyn_index_map!(x, DynIndSparseMatrix, fun_ind),
         _ => todo!(),
     }
 }

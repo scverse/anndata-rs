@@ -136,6 +136,20 @@ macro_rules! dyn_index_match {
     };
 }
 
+/// `dyn_map!` over the index-type variants of `DynIndSparseMatrix`.
+macro_rules! dyn_index_map {
+    ($scalar:expr, $enum:ident, $inner_macro:ident $(, $arg:tt)*) => {
+        match $scalar {
+            $enum::I16(_val) => $inner_macro!(I16, _val $(, $arg)*),
+            $enum::I32(_val) => $inner_macro!(I32, _val $(, $arg)*),
+            $enum::I64(_val) => $inner_macro!(I64, _val $(, $arg)*),
+            $enum::U16(_val) => $inner_macro!(U16, _val $(, $arg)*),
+            $enum::U32(_val) => $inner_macro!(U32, _val $(, $arg)*),
+            $enum::U64(_val) => $inner_macro!(U64, _val $(, $arg)*),
+        }
+    };
+}
+
 macro_rules! dyn_index_sparse_map {
     ($scalar:expr, $enum:ident, $fun:ident $(, $arg:expr)*) => {
         match $scalar {
@@ -150,6 +164,6 @@ macro_rules! dyn_index_sparse_map {
 }
 
 pub(crate) use {
-    arith, dyn_index_map_fun, dyn_index_match, dyn_index_sparse_map, dyn_map, dyn_map_fun,
-    dyn_match, dyn_match_new, dyn_sparse_map,
+    arith, dyn_index_map, dyn_index_map_fun, dyn_index_match, dyn_index_sparse_map, dyn_map,
+    dyn_map_fun, dyn_match, dyn_match_new, dyn_sparse_map,
 };

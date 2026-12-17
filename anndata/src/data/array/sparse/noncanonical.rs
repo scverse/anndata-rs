@@ -7,6 +7,7 @@ use crate::data::{
     data_traits::*,
     slice::{SelectInfoElem, Shape},
 };
+use crate::macros::arith;
 
 use anyhow::{Result, bail, ensure};
 use ndarray::{ArrayD, Ix1};
@@ -75,37 +76,11 @@ impl_noncanonicalcsr_traits!(
 
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Element for DynCsrNonCanonical<I> {
     fn data_type(&self) -> DataType {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.data_type(),
-            DynCsrNonCanonical::I16(data) => data.data_type(),
-            DynCsrNonCanonical::I32(data) => data.data_type(),
-            DynCsrNonCanonical::I64(data) => data.data_type(),
-            DynCsrNonCanonical::U8(data) => data.data_type(),
-            DynCsrNonCanonical::U16(data) => data.data_type(),
-            DynCsrNonCanonical::U32(data) => data.data_type(),
-            DynCsrNonCanonical::U64(data) => data.data_type(),
-            DynCsrNonCanonical::F32(data) => data.data_type(),
-            DynCsrNonCanonical::F64(data) => data.data_type(),
-            DynCsrNonCanonical::Bool(data) => data.data_type(),
-            DynCsrNonCanonical::String(data) => data.data_type(),
-        }
+        crate::macros::dyn_map_fun!(self, DynCsrNonCanonical, data_type)
     }
 
     fn metadata(&self) -> MetaData {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.metadata(),
-            DynCsrNonCanonical::I16(data) => data.metadata(),
-            DynCsrNonCanonical::I32(data) => data.metadata(),
-            DynCsrNonCanonical::I64(data) => data.metadata(),
-            DynCsrNonCanonical::U8(data) => data.metadata(),
-            DynCsrNonCanonical::U16(data) => data.metadata(),
-            DynCsrNonCanonical::U32(data) => data.metadata(),
-            DynCsrNonCanonical::U64(data) => data.metadata(),
-            DynCsrNonCanonical::F32(data) => data.metadata(),
-            DynCsrNonCanonical::F64(data) => data.metadata(),
-            DynCsrNonCanonical::Bool(data) => data.metadata(),
-            DynCsrNonCanonical::String(data) => data.metadata(),
-        }
+        crate::macros::dyn_map_fun!(self, DynCsrNonCanonical, metadata)
     }
 }
 
@@ -115,20 +90,7 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Writable for DynCsrNon
         location: &G,
         name: &str,
     ) -> Result<DataContainer<B>> {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.write(location, name),
-            DynCsrNonCanonical::I16(data) => data.write(location, name),
-            DynCsrNonCanonical::I32(data) => data.write(location, name),
-            DynCsrNonCanonical::I64(data) => data.write(location, name),
-            DynCsrNonCanonical::U8(data) => data.write(location, name),
-            DynCsrNonCanonical::U16(data) => data.write(location, name),
-            DynCsrNonCanonical::U32(data) => data.write(location, name),
-            DynCsrNonCanonical::U64(data) => data.write(location, name),
-            DynCsrNonCanonical::F32(data) => data.write(location, name),
-            DynCsrNonCanonical::F64(data) => data.write(location, name),
-            DynCsrNonCanonical::Bool(data) => data.write(location, name),
-            DynCsrNonCanonical::String(data) => data.write(location, name),
-        }
+        crate::macros::dyn_map_fun!(self, DynCsrNonCanonical, write, location, name)
     }
 }
 
@@ -150,20 +112,7 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Readable for DynCsrNon
 
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> HasShape for DynCsrNonCanonical<I> {
     fn shape(&self) -> Shape {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.shape(),
-            DynCsrNonCanonical::I16(data) => data.shape(),
-            DynCsrNonCanonical::I32(data) => data.shape(),
-            DynCsrNonCanonical::I64(data) => data.shape(),
-            DynCsrNonCanonical::U8(data) => data.shape(),
-            DynCsrNonCanonical::U16(data) => data.shape(),
-            DynCsrNonCanonical::U32(data) => data.shape(),
-            DynCsrNonCanonical::U64(data) => data.shape(),
-            DynCsrNonCanonical::F32(data) => data.shape(),
-            DynCsrNonCanonical::F64(data) => data.shape(),
-            DynCsrNonCanonical::Bool(data) => data.shape(),
-            DynCsrNonCanonical::String(data) => data.shape(),
-        }
+        crate::macros::dyn_map_fun!(self, DynCsrNonCanonical, shape)
     }
 }
 
@@ -174,20 +123,7 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Selecta
     where
         S: AsRef<SelectInfoElem>,
     {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.select(info).into(),
-            DynCsrNonCanonical::I16(data) => data.select(info).into(),
-            DynCsrNonCanonical::I32(data) => data.select(info).into(),
-            DynCsrNonCanonical::I64(data) => data.select(info).into(),
-            DynCsrNonCanonical::U8(data) => data.select(info).into(),
-            DynCsrNonCanonical::U16(data) => data.select(info).into(),
-            DynCsrNonCanonical::U32(data) => data.select(info).into(),
-            DynCsrNonCanonical::U64(data) => data.select(info).into(),
-            DynCsrNonCanonical::F32(data) => data.select(info).into(),
-            DynCsrNonCanonical::F64(data) => data.select(info).into(),
-            DynCsrNonCanonical::Bool(data) => data.select(info).into(),
-            DynCsrNonCanonical::String(data) => data.select(info).into(),
-        }
+        crate::macros::dyn_sparse_map!(self, DynCsrNonCanonical, select, info)
     }
 }
 
@@ -244,71 +180,19 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> ArrayAr
     for DynCsrNonCanonical<I>
 {
     fn sum(&self) -> f64 {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.sum(),
-            DynCsrNonCanonical::I16(data) => data.sum(),
-            DynCsrNonCanonical::I32(data) => data.sum(),
-            DynCsrNonCanonical::I64(data) => data.sum(),
-            DynCsrNonCanonical::U8(data) => data.sum(),
-            DynCsrNonCanonical::U16(data) => data.sum(),
-            DynCsrNonCanonical::U32(data) => data.sum(),
-            DynCsrNonCanonical::U64(data) => data.sum(),
-            DynCsrNonCanonical::F32(data) => data.sum(),
-            DynCsrNonCanonical::F64(data) => data.sum(),
-            DynCsrNonCanonical::Bool(_) => panic!("Cannot compute sum for Bool sparse matrix"),
-            DynCsrNonCanonical::String(_) => panic!("Cannot compute sum for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynCsrNonCanonical, arith, panic, sum)
     }
 
     fn sum_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::I16(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::I32(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::I64(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::U8(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::U16(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::U32(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::U64(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::F32(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::F64(data) => data.sum_axis(axis),
-            DynCsrNonCanonical::Bool(_) => bail!("Cannot compute sum for Bool sparse matrix"),
-            DynCsrNonCanonical::String(_) => bail!("Cannot compute sum for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynCsrNonCanonical, arith, bail, sum_axis, axis)
     }
 
     fn min(&self) -> f64 {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.min(),
-            DynCsrNonCanonical::I16(data) => data.min(),
-            DynCsrNonCanonical::I32(data) => data.min(),
-            DynCsrNonCanonical::I64(data) => data.min(),
-            DynCsrNonCanonical::U8(data) => data.min(),
-            DynCsrNonCanonical::U16(data) => data.min(),
-            DynCsrNonCanonical::U32(data) => data.min(),
-            DynCsrNonCanonical::U64(data) => data.min(),
-            DynCsrNonCanonical::F32(data) => data.min(),
-            DynCsrNonCanonical::F64(data) => data.min(),
-            DynCsrNonCanonical::Bool(_) => panic!("Cannot compute min for Bool sparse matrix"),
-            DynCsrNonCanonical::String(_) => panic!("Cannot compute min for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynCsrNonCanonical, arith, panic, min)
     }
 
     fn max(&self) -> f64 {
-        match self {
-            DynCsrNonCanonical::I8(data) => data.max(),
-            DynCsrNonCanonical::I16(data) => data.max(),
-            DynCsrNonCanonical::I32(data) => data.max(),
-            DynCsrNonCanonical::I64(data) => data.max(),
-            DynCsrNonCanonical::U8(data) => data.max(),
-            DynCsrNonCanonical::U16(data) => data.max(),
-            DynCsrNonCanonical::U32(data) => data.max(),
-            DynCsrNonCanonical::U64(data) => data.max(),
-            DynCsrNonCanonical::F32(data) => data.max(),
-            DynCsrNonCanonical::F64(data) => data.max(),
-            DynCsrNonCanonical::Bool(_) => panic!("Cannot compute max for Bool sparse matrix"),
-            DynCsrNonCanonical::String(_) => panic!("Cannot compute max for String sparse matrix"),
-        }
+        crate::macros::dyn_map!(self, DynCsrNonCanonical, arith, panic, max)
     }
 }
 

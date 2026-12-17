@@ -895,16 +895,6 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
     }
 }
 
-impl<N, T: SpIndex> crate::data::data_traits::SparseMatrixLayout for CsMatI<N, T, u64> {
-    fn get_sparse_layout(&self) -> crate::data::SparseMatrixLayoutE {
-        if self.is_csr() {
-            crate::data::SparseMatrixLayoutE::CSR
-        } else {
-            crate::data::SparseMatrixLayoutE::CSC
-        }
-    }
-}
-
 #[cfg(test)]
 mod sparse_tests {
     use super::*;

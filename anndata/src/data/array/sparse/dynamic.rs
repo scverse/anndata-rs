@@ -197,20 +197,12 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Readable for 
 
 impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> HasShape for DynSparseMatrix<T> {
     fn shape(&self) -> Shape {
-        match self {
-            DynSparseMatrix::I8(data) => HasShape::shape(data),
-            DynSparseMatrix::I16(data) => HasShape::shape(data),
-            DynSparseMatrix::I32(data) => HasShape::shape(data),
-            DynSparseMatrix::I64(data) => HasShape::shape(data),
-            DynSparseMatrix::U8(data) => HasShape::shape(data),
-            DynSparseMatrix::U16(data) => HasShape::shape(data),
-            DynSparseMatrix::U32(data) => HasShape::shape(data),
-            DynSparseMatrix::U64(data) => HasShape::shape(data),
-            DynSparseMatrix::F32(data) => HasShape::shape(data),
-            DynSparseMatrix::F64(data) => HasShape::shape(data),
-            DynSparseMatrix::Bool(data) => HasShape::shape(data),
-            DynSparseMatrix::String(data) => HasShape::shape(data),
+        macro_rules! fun {
+            ($variant:ident, $data:expr) => {
+                HasShape::shape($data)
+            };
         }
+        crate::macros::dyn_map!(self, DynSparseMatrix, fun)
     }
 }
 
@@ -225,11 +217,9 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Selectable
     }
 }
 
-impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> SparseMatrixLayout
-    for DynSparseMatrix<T>
-{
-    fn get_sparse_layout(&self) -> SparseMatrixLayoutE {
-        crate::macros::dyn_map_fun!(self, DynSparseMatrix, get_sparse_layout)
+impl<T: SpIndex + num::Integer + num::FromPrimitive> DynSparseMatrix<T> {
+    pub fn is_csr(&self) -> bool {
+        crate::macros::dyn_map_fun!(self, DynSparseMatrix, is_csr)
     }
 }
 
@@ -240,20 +230,12 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Indexable
         if index.len() != 2 {
             panic!("index must have length 2");
         }
-        match self {
-            DynSparseMatrix::I8(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::I16(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::I32(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::I64(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::U8(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::U16(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::U32(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::U64(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::F32(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::F64(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::Bool(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
-            DynSparseMatrix::String(data) => data.get(index[0], index[1]).map(|v| v.as_dyn()),
+        macro_rules! fun {
+            ($variant:ident, $data:expr) => {
+                $data.get(index[0], index[1]).map(|v| v.as_dyn())
+            };
         }
+        crate::macros::dyn_map!(self, DynSparseMatrix, fun)
     }
 }
 
@@ -282,47 +264,18 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Stackable
 {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
-        match iter
+        let dtype = iter
             .peek()
-            .ok_or(anyhow::anyhow!("Cannot stack empty iterator"))?
-        {
-            DynSparseMatrix::I8(_) => Ok(DynSparseMatrix::I8(CsMatI::<i8, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::I16(_) => Ok(DynSparseMatrix::I16(CsMatI::<i16, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::I32(_) => Ok(DynSparseMatrix::I32(CsMatI::<i32, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::I64(_) => Ok(DynSparseMatrix::I64(CsMatI::<i64, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::U8(_) => Ok(DynSparseMatrix::U8(CsMatI::<u8, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::U16(_) => Ok(DynSparseMatrix::U16(CsMatI::<u16, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::U32(_) => Ok(DynSparseMatrix::U32(CsMatI::<u32, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::U64(_) => Ok(DynSparseMatrix::U64(CsMatI::<u64, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::F32(_) => Ok(DynSparseMatrix::F32(CsMatI::<f32, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::F64(_) => Ok(DynSparseMatrix::F64(CsMatI::<f64, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::Bool(_) => Ok(DynSparseMatrix::Bool(CsMatI::<bool, T, u64>::vstack(
-                iter.map(|x| x.try_into().unwrap()),
-            )?)),
-            DynSparseMatrix::String(_) => Ok(DynSparseMatrix::String(
-                CsMatI::<String, T, u64>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
+            .context("Cannot stack empty iterator")?
+            .data_type()
+            .scalar_type()
+            .expect("Dyn* types always have a scalar type");
+        macro_rules! fun {
+            ($ty:ty) => {
+                CsMatI::<$ty, T, u64>::vstack(iter.map(|x| x.try_into().unwrap())).map(Into::into)
+            };
         }
+        crate::macros::dyn_match!(dtype, ScalarType, fun)
     }
 }
 
@@ -466,9 +419,9 @@ impl ArrayArithmetic for DynIndSparseMatrix {
     }
 }
 
-impl SparseMatrixLayout for DynIndSparseMatrix {
-    fn get_sparse_layout(&self) -> SparseMatrixLayoutE {
-        crate::macros::dyn_index_map_fun!(self, DynIndSparseMatrix, get_sparse_layout)
+impl DynIndSparseMatrix {
+    pub fn is_csr(&self) -> bool {
+        crate::macros::dyn_index_map_fun!(self, DynIndSparseMatrix, is_csr)
     }
 }
 
@@ -508,29 +461,17 @@ impl ReadableArray for DynIndSparseMatrix {
 impl Stackable for DynIndSparseMatrix {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
-        match iter
-            .peek()
-            .ok_or(anyhow::anyhow!("Cannot stack empty iterator"))?
-        {
-            DynIndSparseMatrix::I16(_) => Ok(DynIndSparseMatrix::I16(
-                DynSparseMatrix::<i16>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
-            DynIndSparseMatrix::I32(_) => Ok(DynIndSparseMatrix::I32(
-                DynSparseMatrix::<i32>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
-            DynIndSparseMatrix::I64(_) => Ok(DynIndSparseMatrix::I64(
-                DynSparseMatrix::<i64>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
-            DynIndSparseMatrix::U16(_) => Ok(DynIndSparseMatrix::U16(
-                DynSparseMatrix::<u16>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
-            DynIndSparseMatrix::U32(_) => Ok(DynIndSparseMatrix::U32(
-                DynSparseMatrix::<u32>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
-            DynIndSparseMatrix::U64(_) => Ok(DynIndSparseMatrix::U64(
-                DynSparseMatrix::<u64>::vstack(iter.map(|x| x.try_into().unwrap()))?,
-            )),
+        macro_rules! fun {
+            ($variant:ident, $first:expr) => {
+                DynSparseMatrix::vstack(iter.map(|x| match x {
+                    DynIndSparseMatrix::$variant(x) => x,
+                    _ => panic!("all matrices must have the same index type"),
+                }))
+                .map(DynIndSparseMatrix::$variant)
+            };
         }
+        let first = iter.peek().context("Cannot stack empty iterator")?;
+        crate::macros::dyn_index_map!(first, DynIndSparseMatrix, fun)
     }
 }
 

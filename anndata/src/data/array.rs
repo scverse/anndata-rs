@@ -54,13 +54,10 @@ impl From<DynCsrNonCanonical> for ArrayData {
 
 impl From<DynIndSparseMatrix> for ArrayData {
     fn from(value: DynIndSparseMatrix) -> Self {
-        match value.get_sparse_layout() {
-            SparseMatrixLayoutE::CSR => ArrayData::CsrMatrix(value),
-            SparseMatrixLayoutE::CSC => ArrayData::CscMatrix(value),
-            SparseMatrixLayoutE::COO => todo!(),
-            SparseMatrixLayoutE::NONE => {
-                panic!("A matrix with a none layout cannot be added into an array object");
-            }
+        if value.is_csr() {
+            ArrayData::CsrMatrix(value)
+        } else {
+            ArrayData::CscMatrix(value)
         }
     }
 }
@@ -132,101 +129,15 @@ where
     }
 }
 
-fn downcast_sparse_matrix<N, T, V, I>(matrix: CsMatI<V, I, u64>) -> Result<CsMatI<N, T, u64>>
-where
-    N: BackendData,
-    T: BackendData + SpIndex,
-    V: BackendData,
-    I: BackendData + SpIndex,
-{
-    let matrix: Box<dyn std::any::Any> = Box::new(matrix);
-    matrix
-        .downcast::<CsMatI<N, T, u64>>()
-        .map(|matrix| *matrix)
-        .map_err(|_| anyhow::anyhow!("sparse matrix type mismatch"))
-}
-
 impl<N, T> TryFrom<ArrayData> for CsMatI<N, T, u64>
 where
-    N: BackendData,
-    T: BackendData + SpIndex,
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynSparseMatrix<T>: TryFrom<DynIndSparseMatrix, Error = anyhow::Error>,
+    CsMatI<N, T, u64>: TryFrom<DynSparseMatrix<T>, Error = anyhow::Error>,
 {
     type Error = anyhow::Error;
-
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
-        use std::any::TypeId;
-
-        let dyn_ind = DynIndSparseMatrix::try_from(value)?;
-
-        macro_rules! try_extract {
-            ($data:expr, $index_ty:ty) => {{
-                if TypeId::of::<N>() == TypeId::of::<i8>() {
-                    let result = CsMatI::<i8, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<i16>() {
-                    let result = CsMatI::<i16, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<i32>() {
-                    let result = CsMatI::<i32, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<i64>() {
-                    let result = CsMatI::<i64, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<u8>() {
-                    let result = CsMatI::<u8, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<u16>() {
-                    let result = CsMatI::<u16, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<u32>() {
-                    let result = CsMatI::<u32, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<u64>() {
-                    let result = CsMatI::<u64, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<f32>() {
-                    let result = CsMatI::<f32, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<f64>() {
-                    let result = CsMatI::<f64, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<bool>() {
-                    let result = CsMatI::<bool, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else if TypeId::of::<N>() == TypeId::of::<String>() {
-                    let result = CsMatI::<String, $index_ty, u64>::try_from($data)?;
-                    downcast_sparse_matrix(result)
-                } else {
-                    bail!("Unsupported value type: {}", std::any::type_name::<N>())
-                }
-            }};
-        }
-
-        match dyn_ind {
-            DynIndSparseMatrix::I16(data) if TypeId::of::<T>() == TypeId::of::<i16>() => {
-                try_extract!(data, i16)
-            }
-            DynIndSparseMatrix::I32(data) if TypeId::of::<T>() == TypeId::of::<i32>() => {
-                try_extract!(data, i32)
-            }
-            DynIndSparseMatrix::I64(data) if TypeId::of::<T>() == TypeId::of::<i64>() => {
-                try_extract!(data, i64)
-            }
-            DynIndSparseMatrix::U16(data) if TypeId::of::<T>() == TypeId::of::<u16>() => {
-                try_extract!(data, u16)
-            }
-            DynIndSparseMatrix::U32(data) if TypeId::of::<T>() == TypeId::of::<u32>() => {
-                try_extract!(data, u32)
-            }
-            DynIndSparseMatrix::U64(data) if TypeId::of::<T>() == TypeId::of::<u64>() => {
-                try_extract!(data, u64)
-            }
-            _ => bail!(
-                "Index type mismatch: expected {}, found {:?}",
-                std::any::type_name::<T>(),
-                dyn_ind.data_type()
-            ),
-        }
+        DynSparseMatrix::<T>::try_from(DynIndSparseMatrix::try_from(value)?)?.try_into()
     }
 }
 
@@ -256,37 +167,16 @@ macro_rules! impl_arraydata_traits {
     };
 }
 
-macro_rules! impl_csmati_to_arraydata {
-    ($value_ty:ty; $($index_ty:ty),*) => {
-        $(
-            impl From<CsMatI<$value_ty, $index_ty, u64>> for ArrayData {
-                fn from(data: CsMatI<$value_ty, $index_ty, u64>) -> Self {
-                    let dyn_sparse: DynSparseMatrix<$index_ty> = data.into();
-                    let dyn_ind: DynIndSparseMatrix = dyn_sparse.into();
-                    match dyn_ind.get_sparse_layout() {
-                        SparseMatrixLayoutE::CSR => ArrayData::CsrMatrix(dyn_ind),
-                        SparseMatrixLayoutE::CSC => ArrayData::CscMatrix(dyn_ind),
-                        SparseMatrixLayoutE::COO => panic!("COO layout not supported"),
-                        SparseMatrixLayoutE::NONE => panic!("NONE layout not supported"),
-                    }
-                }
-            }
-        )*
-    };
+impl<N, T> From<CsMatI<N, T, u64>> for ArrayData
+where
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynSparseMatrix<T>: From<CsMatI<N, T, u64>>,
+    DynIndSparseMatrix: From<DynSparseMatrix<T>>,
+{
+    fn from(data: CsMatI<N, T, u64>) -> Self {
+        DynIndSparseMatrix::from(DynSparseMatrix::from(data)).into()
+    }
 }
-
-impl_csmati_to_arraydata!(i8; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(i16; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(i32; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(i64; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(u8; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(u16; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(u32; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(u64; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(f32; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(f64; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(bool; i16, i32, i64, u16, u32, u64);
-impl_csmati_to_arraydata!(String; i16, i32, i64, u16, u32, u64);
 
 impl_arraydata_traits!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, String);
 

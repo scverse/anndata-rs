@@ -51,30 +51,15 @@ macro_rules! impl_into_data {
     };
 }
 
-macro_rules! impl_into_data_sparse {
-    ($from_type:ty, $to_type: ident) => {
-        impl From<DynSparseMatrix<$from_type>> for Data {
-            fn from(data: DynSparseMatrix<$from_type>) -> Self {
-                match data.get_sparse_layout() {
-                    SparseMatrixLayoutE::CSR => {
-                        Data::ArrayData(ArrayData::CsrMatrix(DynIndSparseMatrix::$to_type(data)))
-                    }
-                    SparseMatrixLayoutE::CSC => {
-                        Data::ArrayData(ArrayData::CscMatrix(DynIndSparseMatrix::$to_type(data)))
-                    }
-                    _ => panic!("Cannot convert types"),
-                }
-            }
-        }
-    };
+impl<T> From<DynSparseMatrix<T>> for Data
+where
+    T: sprs::SpIndex + num::Integer + num::FromPrimitive,
+    DynIndSparseMatrix: From<DynSparseMatrix<T>>,
+{
+    fn from(data: DynSparseMatrix<T>) -> Self {
+        Data::ArrayData(DynIndSparseMatrix::from(data).into())
+    }
 }
-
-impl_into_data_sparse!(i16, I16);
-impl_into_data_sparse!(i32, I32);
-impl_into_data_sparse!(i64, I64);
-impl_into_data_sparse!(u16, U16);
-impl_into_data_sparse!(u32, U32);
-impl_into_data_sparse!(u64, U64);
 
 impl_into_data!(
     i8 => I8, i16 => I16, i32 => I32, i64 => I64,

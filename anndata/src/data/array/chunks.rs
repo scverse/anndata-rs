@@ -111,43 +111,20 @@ impl<B: Backend> CsrMatrixBuilder<B> {
             }
         }
 
-        macro_rules! match_ind_sparse {
-            ($mat:expr, $self:expr) => {
-                match $mat {
-                    DynIndSparseMatrix::I16(inner) => match_sparse!(inner, $self),
-                    DynIndSparseMatrix::I32(inner) => match_sparse!(inner, $self),
-                    DynIndSparseMatrix::I64(inner) => match_sparse!(inner, $self),
-                    DynIndSparseMatrix::U16(inner) => match_sparse!(inner, $self),
-                    DynIndSparseMatrix::U32(inner) => match_sparse!(inner, $self),
-                    DynIndSparseMatrix::U64(inner) => match_sparse!(inner, $self),
-                }
+        let ArrayData::CsrMatrix(csr) = csr else {
+            bail!("Expected CsrMatrix");
+        };
+        macro_rules! fun {
+            ($variant:ident, $mat:expr) => {
+                helper(self, $mat)
             };
         }
-
-        macro_rules! match_sparse {
-            ($mat:expr, $self:expr) => {
-                match $mat {
-                    DynSparseMatrix::I8(m) => helper($self, m),
-                    DynSparseMatrix::I16(m) => helper($self, m),
-                    DynSparseMatrix::I32(m) => helper($self, m),
-                    DynSparseMatrix::I64(m) => helper($self, m),
-                    DynSparseMatrix::U8(m) => helper($self, m),
-                    DynSparseMatrix::U16(m) => helper($self, m),
-                    DynSparseMatrix::U32(m) => helper($self, m),
-                    DynSparseMatrix::U64(m) => helper($self, m),
-                    DynSparseMatrix::F32(m) => helper($self, m),
-                    DynSparseMatrix::F64(m) => helper($self, m),
-                    DynSparseMatrix::Bool(m) => helper($self, m),
-                    DynSparseMatrix::String(m) => helper($self, m),
-                }
+        macro_rules! fun_ind {
+            ($variant:ident, $mat:expr) => {
+                crate::macros::dyn_map!($mat, DynSparseMatrix, fun)
             };
         }
-
-        match csr {
-            ArrayData::CsrMatrix(mat) => match_ind_sparse!(mat, self),
-            _ => bail!("Expected CsrMatrix"),
-        }?;
-        Ok(())
+        crate::macros::dyn_index_map!(csr, DynIndSparseMatrix, fun_ind)
     }
 
     fn finish(mut self) -> Result<DataContainer<B>> {
@@ -414,39 +391,20 @@ impl ArrayChunk for DynIndSparseMatrix {
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-
-        match iter.peek().context("Input iterator is empty")? {
-            DynIndSparseMatrix::I16(_) => DynSparseMatrix::<i16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
-            DynIndSparseMatrix::I32(_) => DynSparseMatrix::<i32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
-            DynIndSparseMatrix::I64(_) => DynSparseMatrix::<i64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
-            DynIndSparseMatrix::U16(_) => DynSparseMatrix::<u16>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
-            DynIndSparseMatrix::U32(_) => DynSparseMatrix::<u32>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
-            DynIndSparseMatrix::U64(_) => DynSparseMatrix::<u64>::write_by_chunk(
-                iter.map(|x| x.try_into().unwrap()),
-                location,
-                name,
-            ),
+        macro_rules! fun {
+            ($variant:ident, $first:expr) => {
+                DynSparseMatrix::write_by_chunk(
+                    iter.map(|x| match x {
+                        DynIndSparseMatrix::$variant(x) => x,
+                        _ => panic!("all chunks must have the same index type"),
+                    }),
+                    location,
+                    name,
+                )
+            };
         }
+        let first = iter.peek().context("input iterator is empty")?;
+        crate::macros::dyn_index_map!(first, DynIndSparseMatrix, fun)
     }
 }
 
@@ -460,31 +418,22 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayChunk
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-
-        macro_rules! write_sparse {
-            ($type:ty) => {
-                CsMatI::<$type, T, u64>::write_by_chunk(
+        let dtype = iter
+            .peek()
+            .context("input iterator is empty")?
+            .data_type()
+            .scalar_type()
+            .expect("Dyn* types always have a scalar type");
+        macro_rules! fun {
+            ($ty:ty) => {
+                CsMatI::<$ty, T, u64>::write_by_chunk(
                     iter.map(|x| x.try_into().unwrap()),
                     location,
                     name,
                 )
             };
         }
-
-        match iter.peek().context("iterator is empty")? {
-            DynSparseMatrix::I8(_) => write_sparse!(i8),
-            DynSparseMatrix::I16(_) => write_sparse!(i16),
-            DynSparseMatrix::I32(_) => write_sparse!(i32),
-            DynSparseMatrix::I64(_) => write_sparse!(i64),
-            DynSparseMatrix::U8(_) => write_sparse!(u8),
-            DynSparseMatrix::U16(_) => write_sparse!(u16),
-            DynSparseMatrix::U32(_) => write_sparse!(u32),
-            DynSparseMatrix::U64(_) => write_sparse!(u64),
-            DynSparseMatrix::F32(_) => write_sparse!(f32),
-            DynSparseMatrix::F64(_) => write_sparse!(f64),
-            DynSparseMatrix::Bool(_) => write_sparse!(bool),
-            DynSparseMatrix::String(_) => write_sparse!(String),
-        }
+        crate::macros::dyn_match!(dtype, ScalarType, fun)
     }
 }
 
