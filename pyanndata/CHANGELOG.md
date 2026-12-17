@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.7.3...pyanndata-v0.8.0) - 2026-12-17
+
+Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
+
+### Changed (breaking)
+
+- Updated for `anndata` 0.9 and its new sparse types.
+- scipy CSR/CSC matrices with int32 or int64 indices keep their index type.
+
+### Added
+
+- New `take_x()` on AnnData and `take()` on elements, which move data out instead of copying it.
+
+### Fixed
+
+- Assigning an array of unsupported dtype (e.g. float16) raises `TypeError` instead of crashing.
+- CSC matrices with unsorted indices are accepted; invalid CSR/CSC structure (e.g. duplicate CSC entries) raises `ValueError` instead of crashing.
+- Reading a string sparse matrix raises `TypeError` instead of crashing.
+
 ## [0.7.3](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.7.2...pyanndata-v0.7.3) - 2026-11-25
 
 ### Other
