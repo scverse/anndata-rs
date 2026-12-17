@@ -1,0 +1,36 @@
+[package]
+name = "anndata-rust-hdf5"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust HDF5 backend (rust-hdf5) for the anndata package"
+license = "MIT"
+publish = false
+
+[dependencies]
+anndata = { version = "0.8.2", path = "../anndata" }
+anyhow = "1.0"
+ndarray = "0.17"
+# TODO switch to crates.io dep once upstream is released.
+rust-hdf5 = { git = "https://github.com/physwkim/rust-hdf5.git", default-features = false, features = [
+    "deflate",
+    "simd",
+    "blosc",
+    "zstd",
+    "threadsafe",
+    "parallel",
+] }
+
+[dev-dependencies]
+anndata-hdf5 = { path = "../anndata-hdf5" }
+anndata-zarr = { path = "../anndata-zarr" }
+criterion = "0.8"
+nalgebra-sparse = "0.11"
+rayon = "1.10"
+tempfile = "3.2"
+
+[[bench]]
+name = "snapatac_bench"
+harness = false
+
+[lints]
+workspace = true
