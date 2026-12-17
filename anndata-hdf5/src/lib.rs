@@ -256,91 +256,6 @@ impl DatasetOp<H5> for H5Dataset {
         Ok(Dataset::resize(self, shape.as_ref())?)
     }
 
-    fn read_scalar<T: BackendData>(&self) -> Result<T> {
-        let val = match T::DTYPE {
-            ScalarType::Bool => self.deref().read_scalar::<bool>()?.as_dyn(),
-            ScalarType::U8 => self.deref().read_scalar::<u8>()?.as_dyn(),
-            ScalarType::U16 => self.deref().read_scalar::<u16>()?.as_dyn(),
-            ScalarType::U32 => self.deref().read_scalar::<u32>()?.as_dyn(),
-            ScalarType::U64 => self.deref().read_scalar::<u64>()?.as_dyn(),
-            ScalarType::I8 => self.deref().read_scalar::<i8>()?.as_dyn(),
-            ScalarType::I16 => self.deref().read_scalar::<i16>()?.as_dyn(),
-            ScalarType::I32 => self.deref().read_scalar::<i32>()?.as_dyn(),
-            ScalarType::I64 => self.deref().read_scalar::<i64>()?.as_dyn(),
-            ScalarType::F32 => self.deref().read_scalar::<f32>()?.as_dyn(),
-            ScalarType::F64 => self.deref().read_scalar::<f64>()?.as_dyn(),
-            ScalarType::String => {
-                let s = self.deref().read_scalar::<VarLenUnicode>()?;
-                s.to_string().as_dyn()
-            }
-        };
-        BackendData::from_dyn(val)
-    }
-
-    fn read_array<T: BackendData, D>(&self) -> Result<Array<T, D>>
-    where
-        D: Dimension,
-    {
-        macro_rules! read_typed {
-            ($ty:ty) => {{
-                let arr: DynArray = self.deref().read::<$ty, D>()?.into_dyn().into();
-                T::from_dyn_arr(arr)?
-                    .into_dimensionality::<D>()
-                    .map_err(Into::into)
-            }};
-        }
-
-        match T::DTYPE {
-            ScalarType::I8 => read_typed!(i8),
-            ScalarType::I16 => read_typed!(i16),
-            ScalarType::I32 => read_typed!(i32),
-            ScalarType::I64 => read_typed!(i64),
-            ScalarType::U8 => read_typed!(u8),
-            ScalarType::U16 => read_typed!(u16),
-            ScalarType::U32 => read_typed!(u32),
-            ScalarType::U64 => read_typed!(u64),
-            ScalarType::F32 => read_typed!(f32),
-            ScalarType::F64 => read_typed!(f64),
-            ScalarType::Bool => read_typed!(bool),
-            ScalarType::String => {
-                let arr = self.deref().read::<VarLenUnicode, D>()?;
-                let shape = arr.raw_dim();
-                let vec = arr.into_raw_vec_and_offset().0;
-                let strings: Vec<String> = vec.into_iter().map(|s| s.to_string()).collect();
-                let arr: DynArray = Array::from_shape_vec(shape, strings)
-                    .unwrap()
-                    .into_dyn()
-                    .into();
-                T::from_dyn_arr(arr)?
-                    .into_dimensionality::<D>()
-                    .map_err(Into::into)
-            }
-        }
-    }
-
-    fn read_dyn_array(&self) -> Result<DynArray> {
-        match self.dtype()? {
-            ScalarType::I8 => Ok(self.deref().read::<i8, IxDyn>()?.into()),
-            ScalarType::I16 => Ok(self.deref().read::<i16, IxDyn>()?.into()),
-            ScalarType::I32 => Ok(self.deref().read::<i32, IxDyn>()?.into()),
-            ScalarType::I64 => Ok(self.deref().read::<i64, IxDyn>()?.into()),
-            ScalarType::U8 => Ok(self.deref().read::<u8, IxDyn>()?.into()),
-            ScalarType::U16 => Ok(self.deref().read::<u16, IxDyn>()?.into()),
-            ScalarType::U32 => Ok(self.deref().read::<u32, IxDyn>()?.into()),
-            ScalarType::U64 => Ok(self.deref().read::<u64, IxDyn>()?.into()),
-            ScalarType::F32 => Ok(self.deref().read::<f32, IxDyn>()?.into()),
-            ScalarType::F64 => Ok(self.deref().read::<f64, IxDyn>()?.into()),
-            ScalarType::Bool => Ok(self.deref().read::<bool, IxDyn>()?.into()),
-            ScalarType::String => {
-                let arr = self.deref().read::<VarLenUnicode, IxDyn>()?;
-                let shape = arr.raw_dim();
-                let vec = arr.into_raw_vec_and_offset().0;
-                let strings: Vec<String> = vec.into_iter().map(|s| s.to_string()).collect();
-                Ok(Array::from_shape_vec(shape, strings).unwrap().into())
-            }
-        }
-    }
-
     fn read_array_slice<T, S, D>(&self, selection: &[S]) -> Result<Array<T, D>>
     where
         T: BackendData,
@@ -350,55 +265,37 @@ impl DatasetOp<H5> for H5Dataset {
         let (select, shape) = into_selection(selection, self.shape());
 
         macro_rules! read_slice_typed {
-            ($ty:ty) => {{
-                let arr = if matches!(select, Selection::Points(_)) {
-                    let slice_1d = hdf5::Container::read_slice_1d::<$ty, _>(self, select)?;
-                    slice_1d
+            ($ty:ty) => {
+                if matches!(select, Selection::Points(_)) {
+                    hdf5::Container::read_slice_1d::<$ty, _>(self, select)?
                         .into_shape_with_order(shape.as_ref())?
                         .into_dimensionality::<D>()?
                 } else {
                     hdf5::Container::read_slice::<$ty, _, D>(self, select)?
-                };
-                let arr: DynArray = arr.into_dyn().into();
-                T::from_dyn_arr(arr)?
-                    .into_dimensionality::<D>()
-                    .map_err(Into::into)
-            }};
+                }
+                .into_dyn()
+            };
         }
 
-        match T::DTYPE {
-            ScalarType::I8 => read_slice_typed!(i8),
-            ScalarType::I16 => read_slice_typed!(i16),
-            ScalarType::I32 => read_slice_typed!(i32),
-            ScalarType::I64 => read_slice_typed!(i64),
-            ScalarType::U8 => read_slice_typed!(u8),
-            ScalarType::U16 => read_slice_typed!(u16),
-            ScalarType::U32 => read_slice_typed!(u32),
-            ScalarType::U64 => read_slice_typed!(u64),
-            ScalarType::F32 => read_slice_typed!(f32),
-            ScalarType::F64 => read_slice_typed!(f64),
-            ScalarType::Bool => read_slice_typed!(bool),
-            ScalarType::String => {
-                let arr = if matches!(select, Selection::Points(_)) {
-                    let slice_1d = self.deref().read_slice_1d::<VarLenUnicode, _>(select)?;
-                    slice_1d
-                        .into_shape_with_order(shape.as_ref())?
-                        .into_dimensionality::<D>()?
-                } else {
-                    self.deref().read_slice::<VarLenUnicode, _, D>(select)?
-                };
-                let shape_d = arr.raw_dim();
-                let vec = arr.into_raw_vec_and_offset().0;
-                let strings: Vec<String> = vec.into_iter().map(|s| s.to_string()).collect();
-                let arr: DynArray = Array::from_shape_vec(shape_d, strings)
-                    .unwrap()
-                    .into_dyn()
-                    .into();
-                T::from_dyn_arr(arr)?
-                    .into_dimensionality::<D>()
-                    .map_err(Into::into)
-            }
-        }
+        let arr: DynArray = match T::DTYPE {
+            ScalarType::I8 => read_slice_typed!(i8).into(),
+            ScalarType::I16 => read_slice_typed!(i16).into(),
+            ScalarType::I32 => read_slice_typed!(i32).into(),
+            ScalarType::I64 => read_slice_typed!(i64).into(),
+            ScalarType::U8 => read_slice_typed!(u8).into(),
+            ScalarType::U16 => read_slice_typed!(u16).into(),
+            ScalarType::U32 => read_slice_typed!(u32).into(),
+            ScalarType::U64 => read_slice_typed!(u64).into(),
+            ScalarType::F32 => read_slice_typed!(f32).into(),
+            ScalarType::F64 => read_slice_typed!(f64).into(),
+            ScalarType::Bool => read_slice_typed!(bool).into(),
+            ScalarType::String => read_slice_typed!(VarLenUnicode)
+                .map(|s| s.to_string())
+                .into(),
+        };
+        T::from_dyn_arr(arr)?
+            .into_dimensionality::<D>()
+            .map_err(Into::into)
     }
 
     fn write_array_slice<S, T, D>(&self, data: CowArray<'_, T, D>, selection: &[S]) -> Result<()>
@@ -641,8 +538,9 @@ impl AttributeOp<H5> for H5Dataset {
 fn read_scalar_attr(loc: &Location, name: &str) -> Result<Value> {
     let attr = loc.attr(name)?;
     let result = match attr.dtype()?.to_descriptor()? {
-        TypeDescriptor::VarLenUnicode => attr.read_scalar::<VarLenUnicode>()?.to_string().into(),
-        TypeDescriptor::VarLenAscii => attr.read_scalar::<VarLenUnicode>()?.to_string().into(),
+        TypeDescriptor::VarLenUnicode | TypeDescriptor::VarLenAscii => {
+            attr.read_scalar::<VarLenUnicode>()?.to_string().into()
+        }
         TypeDescriptor::Boolean => attr.read_scalar::<bool>()?.into(),
         TypeDescriptor::Unsigned(_) => attr.read_scalar::<u64>()?.into(),
         TypeDescriptor::Integer(_) => attr.read_scalar::<i64>()?.into(),

@@ -1,11 +1,9 @@
-use crate::data::{isinstance_of_csc, isinstance_of_csr};
-
 use anndata::data::{
     CsrNonCanonical, DynArray, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMatrix,
 };
 use ndarray::ArrayD;
 use numpy::{IntoPyArray, PyArrayMethods, PyReadonlyArrayDyn};
-use pyo3::{IntoPyObjectExt, exceptions::PyTypeError, prelude::*};
+use pyo3::{IntoPyObjectExt, prelude::*};
 use sprs::CsMatI;
 
 macro_rules! proc_py_numeric {
@@ -87,157 +85,65 @@ pub(super) fn to_array(ob: &Bound<'_, PyAny>) -> PyResult<DynArray> {
     };
     Ok(arr)
 }
-
-fn extract_indices_as_i32(arr: &Bound<'_, PyAny>) -> PyResult<Vec<i32>> {
-    arr.call_method1("astype", ("int32",))?
-        .extract::<Vec<i32>>()
+fn astype<T: numpy::Element>(arr: &Bound<'_, PyAny>, dtype: &str) -> PyResult<Vec<T>> {
+    data_vec(&arr.call_method1("astype", (dtype,))?)
 }
 
-fn extract_indices_as_i64(arr: &Bound<'_, PyAny>) -> PyResult<Vec<i64>> {
-    arr.call_method1("astype", ("int64",))?
-        .extract::<Vec<i64>>()
+fn data_vec<T: numpy::Element>(data: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
+    Ok(data.extract::<PyReadonlyArrayDyn<T>>()?.to_vec()?)
 }
 
-fn extract_indptr_as_u64(arr: &Bound<'_, PyAny>) -> PyResult<Vec<u64>> {
-    arr.call_method1("astype", ("uint64",))?
-        .extract::<Vec<u64>>()
-}
+/// Convert a canonical scipy `csr_matrix` (`csr`) or `csc_matrix`.
+pub(super) fn to_sparse(ob: &Bound<'_, PyAny>, csr: bool) -> PyResult<DynIndSparseMatrix> {
+    let shape: (usize, usize) = ob.getattr("shape")?.extract()?;
+    let indptr: Vec<u64> = astype(&ob.getattr("indptr")?, "uint64")?;
+    let indices = ob.getattr("indices")?;
+    let data = ob.getattr("data")?;
+    let ty_ob = data.getattr("dtype")?.getattr("name")?;
+    let ty = ty_ob.extract::<&str>()?;
+    let ind_ty_ob = indices.getattr("dtype")?.getattr("name")?;
 
-fn extract_indices_as_u64(arr: &Bound<'_, PyAny>) -> PyResult<Vec<u64>> {
-    arr.call_method1("astype", ("uint64",))?
-        .extract::<Vec<u64>>()
-}
-
-pub(super) fn to_csr(ob: &Bound<'_, PyAny>) -> PyResult<DynIndSparseMatrix> {
-    if !isinstance_of_csr(ob)? {
-        return Err(PyTypeError::new_err("not a csr matrix"));
+    macro_rules! build {
+        ($ix:ty, $variant:ident, $np_ix:literal) => {{
+            let indices: Vec<$ix> = astype(&indices, $np_ix)?;
+            let mat = proc_py_numeric!(
+                ty,
+                {
+                    let data = data_vec(&data)?;
+                    if csr {
+                        CsMatI::new(shape, indptr, indices, data)
+                    } else {
+                        CsMatI::new_csc(shape, indptr, indices, data)
+                    }
+                },
+                CsMatI,
+                $ix,
+                u64
+            );
+            Ok(DynIndSparseMatrix::$variant(mat))
+        }};
     }
-
-    let shape: Vec<usize> = ob.getattr("shape")?.extract()?;
-    let indices_ob = ob.getattr("indices")?;
-    let indptr = extract_indptr_as_u64(&ob.getattr("indptr")?)?;
-    let data_ty_ob = ob.getattr("data")?.getattr("dtype")?.getattr("name")?;
-    let ty = data_ty_ob.extract::<&str>()?;
-    let indices_ty_ob = indices_ob.getattr("dtype")?.getattr("name")?;
-    let indices_ty = indices_ty_ob.extract::<&str>()?;
-
-    if indices_ty == "int32" {
-        let indices = extract_indices_as_i32(&indices_ob)?;
-        let csr = proc_py_numeric!(
-            ty,
-            CsMatI::new(
-                (shape[0], shape[1]),
-                indptr,
-                indices,
-                ob.getattr("data")?
-                    .extract::<PyReadonlyArrayDyn<_>>()?
-                    .to_vec()
-                    .unwrap()
-            ),
-            CsMatI,
-            i32,
-            u64
-        );
-        Ok(DynIndSparseMatrix::I32(csr))
+    if ind_ty_ob.extract::<&str>()? == "int32" {
+        build!(i32, I32, "int32")
     } else {
-        let indices = extract_indices_as_i64(&indices_ob)?;
-        let csr = proc_py_numeric!(
-            ty,
-            CsMatI::new(
-                (shape[0], shape[1]),
-                indptr,
-                indices,
-                ob.getattr("data")?
-                    .extract::<PyReadonlyArrayDyn<_>>()?
-                    .to_vec()
-                    .unwrap()
-            ),
-            CsMatI,
-            i64,
-            u64
-        );
-        Ok(DynIndSparseMatrix::I64(csr))
+        build!(i64, I64, "int64")
     }
 }
 
 pub(super) fn to_csr_noncanonical(ob: &Bound<'_, PyAny>) -> PyResult<DynCsrNonCanonical> {
-    if !isinstance_of_csr(ob)? {
-        return Err(PyTypeError::new_err("not a csr matrix"));
-    }
-
-    let shape: Vec<usize> = ob.getattr("shape")?.extract()?;
-    let indices = extract_indices_as_u64(&ob.getattr("indices")?)?;
-    let indptr = extract_indptr_as_u64(&ob.getattr("indptr")?)?;
-    let ty_ob = ob.getattr("data")?.getattr("dtype")?.getattr("name")?;
+    let shape: (usize, usize) = ob.getattr("shape")?.extract()?;
+    let indices = astype(&ob.getattr("indices")?, "uint64")?;
+    let indptr = astype(&ob.getattr("indptr")?, "uint64")?;
+    let data = ob.getattr("data")?;
+    let ty_ob = data.getattr("dtype")?.getattr("name")?;
     let ty = ty_ob.extract::<&str>()?;
 
     let csr = proc_py_numeric!(
         ty,
-        CsrNonCanonical::from_csr_data(
-            shape[0],
-            shape[1],
-            indptr,
-            indices,
-            ob.getattr("data")?
-                .extract::<PyReadonlyArrayDyn<_>>()?
-                .to_vec()
-                .unwrap()
-        ),
+        CsrNonCanonical::from_csr_data(shape.0, shape.1, indptr, indices, data_vec(&data)?),
         CsrNonCanonical
     );
     Ok(csr)
-}
-
-pub(super) fn to_csc(ob: &Bound<'_, PyAny>) -> PyResult<DynIndSparseMatrix> {
-    if !isinstance_of_csc(ob)? {
-        return Err(PyTypeError::new_err("not a csc matrix"));
-    }
-
-    let shape: Vec<usize> = ob.getattr("shape")?.extract()?;
-    let indices_ob = ob.getattr("indices")?;
-    let indptr = extract_indptr_as_u64(&ob.getattr("indptr")?)?;
-    let data_ty_ob = ob.getattr("data")?.getattr("dtype")?.getattr("name")?;
-    let ty = data_ty_ob.extract::<&str>()?;
-    let indices_ty_ob = indices_ob.getattr("dtype")?.getattr("name")?;
-    let indices_ty = indices_ty_ob.extract::<&str>()?;
-
-    if indices_ty == "int32" {
-        let indices = extract_indices_as_i32(&indices_ob)?;
-        let csc = proc_py_numeric!(
-            ty,
-            CsMatI::new_csc(
-                (shape[0], shape[1]),
-                indptr,
-                indices,
-                ob.getattr("data")?
-                    .extract::<PyReadonlyArrayDyn<_>>()?
-                    .to_vec()
-                    .unwrap()
-            ),
-            CsMatI,
-            i32,
-            u64
-        );
-        Ok(DynIndSparseMatrix::I32(csc))
-    } else {
-        let indices = extract_indices_as_i64(&indices_ob)?;
-        let csc = proc_py_numeric!(
-            ty,
-            CsMatI::new_csc(
-                (shape[0], shape[1]),
-                indptr,
-                indices,
-                ob.getattr("data")?
-                    .extract::<PyReadonlyArrayDyn<_>>()?
-                    .to_vec()
-                    .unwrap()
-            ),
-            CsMatI,
-            i64,
-            u64
-        );
-        Ok(DynIndSparseMatrix::I64(csc))
-    }
 }
 
 pub(super) fn arr_to_py<'py>(arr: DynArray, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -261,60 +167,63 @@ pub(super) fn arr_to_py<'py>(arr: DynArray, py: Python<'py>) -> PyResult<Bound<'
     Ok(res)
 }
 
-macro_rules! match_inner {
-    ($csr:expr, $py:expr, $helper:ident) => {
-        match $csr {
-            DynSparseMatrix::I8(m) => $helper(m, $py),
-            DynSparseMatrix::I16(m) => $helper(m, $py),
-            DynSparseMatrix::I32(m) => $helper(m, $py),
-            DynSparseMatrix::I64(m) => $helper(m, $py),
-            DynSparseMatrix::U8(m) => $helper(m, $py),
-            DynSparseMatrix::U16(m) => $helper(m, $py),
-            DynSparseMatrix::U32(m) => $helper(m, $py),
-            DynSparseMatrix::U64(m) => $helper(m, $py),
-            DynSparseMatrix::F32(m) => $helper(m, $py),
-            DynSparseMatrix::F64(m) => $helper(m, $py),
-            DynSparseMatrix::Bool(m) => $helper(m, $py),
-            DynSparseMatrix::String(_) => todo!(),
-        }
-    };
-}
-
-macro_rules! dyn_sparse_to_py {
-    ($csr:expr, $py:expr, $helper:ident) => {
-        match $csr {
-            DynIndSparseMatrix::I16(csr) => match_inner!(csr, $py, $helper),
-            DynIndSparseMatrix::I32(csr) => match_inner!(csr, $py, $helper),
-            DynIndSparseMatrix::I64(csr) => match_inner!(csr, $py, $helper),
-            DynIndSparseMatrix::U16(csr) => match_inner!(csr, $py, $helper),
-            DynIndSparseMatrix::U32(csr) => match_inner!(csr, $py, $helper),
-            DynIndSparseMatrix::U64(csr) => match_inner!(csr, $py, $helper),
-        }
-    };
-}
-
-pub(super) fn csr_to_py<'py>(
-    csr: DynIndSparseMatrix,
+/// Build a `scipy.sparse.{format}_matrix` from its raw parts.
+fn scipy_sparse<'py, T: numpy::Element, Ix: numpy::Element>(
     py: Python<'py>,
+    format: &str,
+    shape: (usize, usize),
+    (indptr, indices, data): (Vec<u64>, Vec<Ix>, Vec<T>),
 ) -> PyResult<Bound<'py, PyAny>> {
-    fn helper<'py, T: numpy::Element, Ix: numpy::Element + sprs::SpIndex>(
-        csr: CsMatI<T, Ix, u64>,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let n = csr.rows();
-        let m = csr.cols();
-        let (indptr, indices, data) = csr.into_raw_storage();
-        let scipy = PyModule::import(py, "scipy.sparse")?;
-        scipy.getattr("csr_matrix")?.call1((
+    PyModule::import(py, "scipy.sparse")?
+        .getattr(format!("{format}_matrix"))?
+        .call1((
             (
                 data.into_pyarray(py),
                 indices.into_pyarray(py),
                 indptr.into_pyarray(py),
             ),
-            (n, m),
+            shape,
         ))
+}
+
+/// Convert a CSR or CSC matrix to the matching scipy type.
+pub(super) fn sparse_to_py<'py>(
+    mat: DynIndSparseMatrix,
+    py: Python<'py>,
+) -> PyResult<Bound<'py, PyAny>> {
+    fn helper<'py, T: numpy::Element, Ix: numpy::Element + sprs::SpIndex>(
+        mat: CsMatI<T, Ix, u64>,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let format = if mat.is_csr() { "csr" } else { "csc" };
+        scipy_sparse(py, format, mat.shape(), mat.into_raw_storage())
     }
-    dyn_sparse_to_py!(csr, py, helper)
+    macro_rules! match_inner {
+        ($mat:expr) => {
+            match $mat {
+                DynSparseMatrix::I8(m) => helper(m, py),
+                DynSparseMatrix::I16(m) => helper(m, py),
+                DynSparseMatrix::I32(m) => helper(m, py),
+                DynSparseMatrix::I64(m) => helper(m, py),
+                DynSparseMatrix::U8(m) => helper(m, py),
+                DynSparseMatrix::U16(m) => helper(m, py),
+                DynSparseMatrix::U32(m) => helper(m, py),
+                DynSparseMatrix::U64(m) => helper(m, py),
+                DynSparseMatrix::F32(m) => helper(m, py),
+                DynSparseMatrix::F64(m) => helper(m, py),
+                DynSparseMatrix::Bool(m) => helper(m, py),
+                DynSparseMatrix::String(_) => todo!(),
+            }
+        };
+    }
+    match mat {
+        DynIndSparseMatrix::I16(m) => match_inner!(m),
+        DynIndSparseMatrix::I32(m) => match_inner!(m),
+        DynIndSparseMatrix::I64(m) => match_inner!(m),
+        DynIndSparseMatrix::U16(m) => match_inner!(m),
+        DynIndSparseMatrix::U32(m) => match_inner!(m),
+        DynIndSparseMatrix::U64(m) => match_inner!(m),
+    }
 }
 
 pub(super) fn csr_noncanonical_to_py<'py>(
@@ -325,18 +234,8 @@ pub(super) fn csr_noncanonical_to_py<'py>(
         csr: CsrNonCanonical<T>,
         py: Python<'py>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let n = csr.nrows();
-        let m = csr.ncols();
-        let (indptr, indices, data) = csr.disassemble();
-        let scipy = PyModule::import(py, "scipy.sparse")?;
-        scipy.getattr("csr_matrix")?.call1((
-            (
-                data.into_pyarray(py),
-                indices.into_pyarray(py),
-                indptr.into_pyarray(py),
-            ),
-            (n, m),
-        ))
+        let shape = (csr.nrows(), csr.ncols());
+        scipy_sparse(py, "csr", shape, csr.disassemble())
     }
 
     match csr {
@@ -353,28 +252,4 @@ pub(super) fn csr_noncanonical_to_py<'py>(
         DynCsrNonCanonical::Bool(csr) => helper(csr, py),
         DynCsrNonCanonical::String(_) => todo!(),
     }
-}
-
-pub(super) fn csc_to_py<'py>(
-    csc: DynIndSparseMatrix,
-    py: Python<'py>,
-) -> PyResult<Bound<'py, PyAny>> {
-    fn helper<'py, T: numpy::Element, Ix: numpy::Element + sprs::SpIndex>(
-        csc: CsMatI<T, Ix, u64>,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let n = csc.rows();
-        let m = csc.cols();
-        let (indptr, indices, data) = csc.into_raw_storage();
-        let scipy = PyModule::import(py, "scipy.sparse")?;
-        scipy.getattr("csc_matrix")?.call1((
-            (
-                data.into_pyarray(py),
-                indices.into_pyarray(py),
-                indptr.into_pyarray(py),
-            ),
-            (n, m),
-        ))
-    }
-    dyn_sparse_to_py!(csc, py, helper)
 }

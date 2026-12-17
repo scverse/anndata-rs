@@ -7,7 +7,7 @@ use crate::{
     macros::arith,
 };
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, arr0};
 use paste::paste;
 use polars::series::Series;
@@ -466,15 +466,28 @@ impl_int_array_convert!(
 
 impl<D: Dimension> ArrayConvert<Array<f32, D>> for DynArray {
     fn try_convert(self) -> Result<Array<f32, D>> {
-        match self {
-            DynArray::F32(data) => Ok(data.into_dimensionality()?),
-            DynArray::I8(data) => Ok(data.mapv(|x| x.into()).into_dimensionality()?),
-            DynArray::I16(data) => Ok(data.mapv(|x| x.into()).into_dimensionality()?),
-            DynArray::U8(data) => Ok(data.mapv(|x| x.into()).into_dimensionality()?),
-            DynArray::U16(data) => Ok(data.mapv(|x| x.into()).into_dimensionality()?),
-            DynArray::Bool(data) => Ok(data.mapv(|x| x.into()).into_dimensionality()?),
-            _ => bail!("Cannot convert {self:?} to f32 Array"),
+        macro_rules! fun {
+            (F32, $data:expr) => {
+                Ok($data.into_dimensionality()?)
+            };
+            (String, $data:expr) => {
+                bail!("Cannot convert {} to f32 Array", $data.data_type())
+            };
+            (Bool, $data:expr) => {
+                Ok($data.mapv(f32::from).into_dimensionality()?)
+            };
+            // fails on values outside f32's range
+            ($variant:ident, $data:expr) => {{
+                let data = $data;
+                let shape = data.raw_dim();
+                let vec = data
+                    .into_iter()
+                    .map(|x| <f32 as num::NumCast>::from(x).context("value out of range"))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(Array::from_shape_vec(shape, vec)?.into_dimensionality()?)
+            }};
         }
+        crate::macros::dyn_map!(self, DynArray, fun)
     }
 }
 

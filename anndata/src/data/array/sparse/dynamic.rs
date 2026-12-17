@@ -8,10 +8,10 @@ use crate::data::{
 };
 use crate::macros::arith;
 
-use crate::data::DynScalar;
+use crate::data::{DynArray, DynScalar};
 use anyhow::{Context, Result, bail};
-use ndarray::ArrayD;
-use num::{NumCast, ToPrimitive};
+use ndarray::{Array1, ArrayD};
+use num::ToPrimitive;
 use sprs::{CsMatI, SpIndex};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,110 +47,28 @@ where
 // ArrayConvert implementations
 //-----------------------------------------------------------------------------
 
-impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayConvert<CsMatI<u32, T, u64>>
-    for DynSparseMatrix<T>
-{
-    fn try_convert(self) -> Result<CsMatI<u32, T, u64>> {
-        match self {
-            DynSparseMatrix::U32(data) => Ok(data),
-            DynSparseMatrix::I8(data) => convert_sparse_with(data, |x| Ok(x.try_into()?)),
-            DynSparseMatrix::I16(data) => convert_sparse_with(data, |x| Ok(x.try_into()?)),
-            DynSparseMatrix::I32(data) => convert_sparse_with(data, |x| Ok(x.try_into()?)),
-            DynSparseMatrix::I64(data) => convert_sparse_with(data, |x| Ok(x.try_into()?)),
-            DynSparseMatrix::U8(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U16(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U64(data) => convert_sparse_with(data, |x| Ok(x.try_into()?)),
-            DynSparseMatrix::Bool(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            v => bail!(
-                "Cannot convert {} to CsMatI<u32, {}, u64>",
-                v.data_type(),
-                std::any::type_name::<T>()
-            ),
-        }
-    }
-}
-
-impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayConvert<CsMatI<f32, T, u64>>
-    for DynSparseMatrix<T>
-{
-    fn try_convert(self) -> Result<CsMatI<f32, T, u64>> {
-        match self {
-            DynSparseMatrix::F32(data) => Ok(data),
-            DynSparseMatrix::I8(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::I16(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::I32(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::I64(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::U8(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U16(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U32(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::U64(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::F64(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::Bool(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            v => bail!(
-                "Cannot convert {} to CsMatI<f32, {}, u64>",
-                v.data_type(),
-                std::any::type_name::<T>()
-            ),
-        }
-    }
-}
-
-impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayConvert<CsMatI<f64, T, u64>>
-    for DynSparseMatrix<T>
-{
-    fn try_convert(self) -> Result<CsMatI<f64, T, u64>> {
-        match self {
-            DynSparseMatrix::F64(data) => Ok(data),
-            DynSparseMatrix::I8(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::I16(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::I32(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::I64(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::U8(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U16(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U32(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::U64(data) => {
-                convert_sparse_with(data, |x| NumCast::from(x).context("value out of range"))
-            }
-            DynSparseMatrix::F32(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            DynSparseMatrix::Bool(data) => convert_sparse_with(data, |x| Ok(x.into())),
-            v => bail!(
-                "Cannot convert {} to CsMatI<f64, {}, u64>",
-                v.data_type(),
-                std::any::type_name::<T>()
-            ),
-        }
-    }
-}
-
-fn convert_sparse_with<T, U, Ix, F>(mat: CsMatI<T, Ix, u64>, f: F) -> Result<CsMatI<U, Ix, u64>>
+/// Converts the values like `DynArray` does; the sparsity structure is kept as is.
+impl<N, T> ArrayConvert<CsMatI<N, T, u64>> for DynSparseMatrix<T>
 where
-    T: BackendData,
-    U: BackendData,
-    Ix: SpIndex + BackendData,
-    F: Fn(T) -> Result<U>,
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynArray: ArrayConvert<Array1<N>>,
 {
-    let shape = mat.shape();
-    let is_csr = mat.is_csr();
-    let indptr = mat.indptr().as_slice().unwrap().to_vec();
-    let indices = mat.indices().to_vec();
-    let data = mat.data().to_vec();
-    let new_data = data.into_iter().map(f).collect::<Result<Vec<U>>>()?;
-    if is_csr {
-        Ok(CsMatI::new(shape, indptr, indices, new_data))
-    } else {
-        Ok(CsMatI::new_csc(shape, indptr, indices, new_data))
+    fn try_convert(self) -> Result<CsMatI<N, T, u64>> {
+        macro_rules! fun {
+            ($variant:ident, $mat:expr) => {{
+                let mat = $mat;
+                let (shape, is_csr) = (mat.shape(), mat.is_csr());
+                let (indptr, indices, data) = mat.into_raw_storage();
+                let data: Array1<N> = DynArray::from(Array1::from(data)).try_convert()?;
+                let data = data.into_raw_vec_and_offset().0;
+                Ok(if is_csr {
+                    CsMatI::new(shape, indptr, indices, data)
+                } else {
+                    CsMatI::new_csc(shape, indptr, indices, data)
+                })
+            }};
+        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, fun)
     }
 }
 
