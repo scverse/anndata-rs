@@ -6,6 +6,7 @@ use super::{CsrNonCanonical, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMa
 use crate::backend::get_default_write_config;
 use anyhow::{Context, Result, bail};
 use ndarray::{Array, Array1, ArrayD, ArrayView1, RemoveAxis};
+use num::ToPrimitive;
 use sprs::{CsMatI, SpIndex};
 
 pub enum MatrixBuilder<B: Backend> {
@@ -43,7 +44,7 @@ impl<B: Backend> MatrixBuilder<B> {
 pub struct CsrMatrixBuilder<B: Backend> {
     indices: ExtendableDataset<B, i64>,
     data: ArrayBuilder<B>,
-    indptr: Vec<u64>,
+    indptr: Vec<i64>,
     num_rows: usize,
     num_cols: Option<usize>,
     nnz: u64,
@@ -88,9 +89,11 @@ impl<B: Backend> CsrMatrixBuilder<B> {
                 builder.num_rows += mat.rows();
                 let (indptr, indices, data) = mat.into_raw_storage();
 
-                builder
-                    .indptr
-                    .extend(indptr[..indptr.len() - 1].iter().map(|x| x + builder.nnz));
+                builder.indptr.extend(
+                    indptr[..indptr.len() - 1]
+                        .iter()
+                        .map(|x| (x + builder.nnz).to_i64().unwrap()),
+                );
                 builder.nnz += *indptr.last().unwrap_or(&0);
 
                 builder.data.add(Array::from_vec(data).into())?;
@@ -128,7 +131,7 @@ impl<B: Backend> CsrMatrixBuilder<B> {
     fn finish(mut self) -> Result<DataContainer<B>> {
         self.indices.finish()?;
         self.data.finish()?;
-        self.indptr.push(self.nnz);
+        self.indptr.push(self.nnz.to_i64().unwrap());
         self.group
             .new_array_dataset("indptr", self.indptr.into(), get_default_write_config())?;
         self.group.new_attr(
@@ -430,19 +433,20 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
 }
 
 /// Writes CSR or CSC chunks stacked along the outer (compressed) axis.
-struct CompressedWriter<B: Backend, N, T> {
+struct CompressedWriter<B: Backend, N> {
     group: B::Group,
     is_csr: bool,
-    indptr: ExtendableDataset<B, u64>,
-    indices: ExtendableDataset<B, T>,
+    // i64 like anndata, since nnz is only known at the end
+    indptr: ExtendableDataset<B, i64>,
+    indices: ExtendableDataset<B, i64>,
     data: ExtendableDataset<B, N>,
     num_outer: usize,
     num_inner: Option<usize>,
     nnz: u64,
-    indptr_workspace: Vec<u64>,
+    workspace: Vec<i64>,
 }
 
-impl<B: Backend, N: BackendData, T: BackendData> CompressedWriter<B, N, T> {
+impl<B: Backend, N: BackendData> CompressedWriter<B, N> {
     fn new<G: GroupOp<B>>(location: &G, name: &str, is_csr: bool) -> Result<Self> {
         let format = if is_csr { "csr" } else { "csc" };
         let mut group = location.new_group(name)?;
@@ -458,12 +462,12 @@ impl<B: Backend, N: BackendData, T: BackendData> CompressedWriter<B, N, T> {
             num_outer: 0,
             num_inner: None,
             nnz: 0,
-            indptr_workspace: Vec::new(),
+            workspace: Vec::new(),
         })
     }
 
     /// Append a chunk with `outer` lanes; its `indptr` must start at 0.
-    fn add(
+    fn add<T: SpIndex>(
         &mut self,
         outer: usize,
         inner: usize,
@@ -478,19 +482,25 @@ impl<B: Backend, N: BackendData, T: BackendData> CompressedWriter<B, N, T> {
             );
         }
         self.num_outer += outer;
-        self.indptr_workspace.clear();
-        self.indptr_workspace
-            .extend(indptr[..indptr.len() - 1].iter().map(|&x| x + self.nnz));
-        self.indptr
-            .extend(0, ArrayView1::from(&self.indptr_workspace))?;
+        self.workspace.clear();
+        self.workspace.extend(
+            indptr[..indptr.len() - 1]
+                .iter()
+                .map(|&x| (x + self.nnz).to_i64().unwrap()),
+        );
+        self.indptr.extend(0, ArrayView1::from(&self.workspace))?;
         self.nnz += indptr.last().copied().unwrap_or(0);
         self.data.extend(0, ArrayView1::from(data))?;
-        self.indices.extend(0, ArrayView1::from(indices))?;
+        self.workspace.clear();
+        self.workspace
+            .extend(indices.iter().map(|x| x.index().to_i64().unwrap()));
+        self.indices.extend(0, ArrayView1::from(&self.workspace))?;
         Ok(())
     }
 
     fn finish(mut self) -> Result<DataContainer<B>> {
-        self.indptr.extend(0, ArrayView1::from(&[self.nnz]))?;
+        self.indptr
+            .extend(0, ArrayView1::from(&[self.nnz.to_i64().unwrap()]))?;
         self.indptr.finish()?;
         self.indices.finish()?;
         self.data.finish()?;
