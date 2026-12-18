@@ -562,16 +562,63 @@ impl<N: BackendData, T: BackendData + SpIndex> Writable for CsMatI<N, T, u64> {
         self.metadata().save(&mut group)?;
         group.new_array_dataset("data", self.data().into(), get_default_write_config())?;
 
-        let indptr = self.indptr();
-        group.new_array_dataset(
-            "indptr",
-            indptr.as_slice().unwrap().into(),
-            get_default_write_config(),
+        write_indptr_indices::<B, _>(
+            &group,
+            self.indptr().as_slice().unwrap(),
+            self.indices(),
+            self.rows().max(self.cols()),
         )?;
-        let min_idx = self.indices();
-        group.new_array_dataset("indices", min_idx.into(), get_default_write_config())?;
         Ok(crate::backend::DataContainer::Group(group))
     }
+}
+
+/// Write `indptr` and `indices` with one dtype, narrowed like scipy's `get_index_dtype`:
+/// `i32` if the largest dimension and `nnz` fit in it, `i64` otherwise.
+pub(super) fn write_indptr_indices<B: Backend, I: BackendData + SpIndex>(
+    group: &B::Group,
+    indptr: &[u64],
+    indices: &[I],
+    max_dim: usize,
+) -> anyhow::Result<()> {
+    let fits = |n: usize| i32::try_from(n).is_ok();
+    let nnz = indptr.last().map_or(0, |&n| n.index());
+    if fits(max_dim) && fits(nnz) {
+        write_as::<B, _, i32>(group, "indptr", indptr)?;
+        write_as::<B, _, i32>(group, "indices", indices)
+    } else {
+        write_as::<B, _, i64>(group, "indptr", indptr)?;
+        write_as::<B, _, i64>(group, "indices", indices)
+    }
+}
+
+/// Write `data` as `J`, without a copy if it already is. The caller checks that it fits.
+fn write_as<B: Backend, I: BackendData + SpIndex, J: BackendData + num::FromPrimitive>(
+    group: &B::Group,
+    name: &str,
+    data: &[I],
+) -> anyhow::Result<()> {
+    let config = get_default_write_config();
+    if I::DTYPE == J::DTYPE {
+        group.new_array_dataset(name, data.into(), config)?;
+        return Ok(());
+    }
+    // Convert one storage block (a Zarr shard) at a time, so only a block is ever copied.
+    let config = config.for_shape(&[data.len()]);
+    let dataset = group.new_empty_dataset::<J>(name, &data.len().into(), config)?;
+    let block = dataset
+        .write_block_shape()
+        .map_or(data.len(), |b| b[0])
+        .max(1);
+    for (i, chunk) in data.chunks(block).enumerate() {
+        let start = i * block;
+        let chunk: Vec<J> = chunk
+            .iter()
+            .map(|x| J::from_usize(x.index()).expect("checked by caller"))
+            .collect();
+        let selection = [SelectInfoElem::from(start..start + chunk.len())];
+        dataset.write_array_slice(ndarray::Array1::from(chunk).into(), &selection)?;
+    }
+    Ok(())
 }
 
 impl<N: BackendData, T: BackendData + SpIndex + num::FromPrimitive> Readable for CsMatI<N, T, u64> {

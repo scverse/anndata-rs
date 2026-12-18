@@ -2,9 +2,12 @@ pub mod bench;
 mod common;
 pub use common::*;
 
-use anndata::backend::{AttributeOp, DataContainer, GroupOp, StoreOp};
+use anndata::backend::{
+    AttributeOp, DataContainer, DatasetOp, GroupOp, ScalarType, StoreOp, WriteConfig,
+    get_default_write_config, set_default_write_config,
+};
 use anndata::concat::{JoinType, concat};
-use anndata::data::{DataFrameIndex, SelectInfoElem};
+use anndata::data::{DataFrameIndex, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem};
 use anndata::{data::CsrNonCanonical, *};
 use data::ArrayConvert;
 use ndarray::{Array, Array2};
@@ -293,19 +296,33 @@ pub fn test_sparse_edge_cases<B: Backend>() {
         let indptr = [0, 1, 1, 2]; // row 1 is empty
         let indices = [0, 1];
         let data = vec![1.0, 2.0];
-        let sparse = CsMatI::<f64, i64, u64>::new(
+        let sparse = CsMatI::<f64, u64, u64>::new(
             (3, 3),
             indptr.iter().map(|&x| x as u64).collect(),
-            indices.iter().map(|&x| x as i64).collect(),
+            indices.iter().map(|&x| x as u64).collect(),
             data,
         );
+        // one element per block, so the converted indices are written in several blocks
+        let config = get_default_write_config();
+        set_default_write_config(WriteConfig {
+            block_size: Some(1.into()),
+            ..config.clone()
+        });
         adata2.set_x(&sparse).unwrap();
+        set_default_write_config(config);
 
-        let read_back = adata2.x().get::<CsMatI<f64, i64, u64>>().unwrap().unwrap();
-        assert_eq!(
-            read_back.indptr().as_slice().unwrap()[2],
-            read_back.indptr().as_slice().unwrap()[1]
-        );
+        let read_back = adata2.x().get::<CsMatI<f64, u64, u64>>().unwrap().unwrap();
+        assert_eq!(read_back, sparse);
+        adata2.close().unwrap();
+        // u64 indices that fit are written as i32, which scipy supports
+        let x = B::open(dir.join("empty_row"))
+            .unwrap()
+            .open_group("X")
+            .unwrap();
+        for name in ["indptr", "indices"] {
+            let dtype = x.open_dataset(name).unwrap().dtype().unwrap();
+            assert_eq!(dtype, ScalarType::I32, "{name}");
+        }
 
         // Case 3: NNZ = 0 but shape is non-zero
         let adata3 = AnnData::<B>::new(dir.join("all_zeros")).unwrap();
@@ -586,15 +603,22 @@ where
 {
     let arrays =
         proptest::collection::vec(20_usize..50, 2..3).prop_flat_map(|shape| array_strat(&shape));
+    // Chunked writes store i64 indices, unlike the generated i32 ones.
+    let as_i32 = |a: ArrayData| match a {
+        ArrayData::CsrMatrix(m) => {
+            DynIndSparseMatrix::from(DynSparseMatrix::<i32>::try_from(m).unwrap()).into()
+        }
+        a => a,
+    };
     proptest!(ProptestConfig::with_cases(10), |(x in arrays)| {
         if let ArrayData::CscMatrix(_) = x {
         } else {
             let adata = adata_gen();
             adata.obsm().add_iter("test", array_chunks(&x, 7)).unwrap();
-            prop_assert_eq!(adata.obsm().get_item::<ArrayData>("test").unwrap().unwrap(), x.clone());
+            prop_assert_eq!(as_i32(adata.obsm().get_item::<ArrayData>("test").unwrap().unwrap()), x.clone());
 
             adata.obsm().add_iter("test2", adata.obsm().get_item_iter::<ArrayData>("test", 7).unwrap().map(|x| x.0)).unwrap();
-            prop_assert_eq!(adata.obsm().get_item::<ArrayData>("test2").unwrap().unwrap(), x);
+            prop_assert_eq!(as_i32(adata.obsm().get_item::<ArrayData>("test2").unwrap().unwrap()), x);
         }
     });
 }

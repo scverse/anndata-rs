@@ -45,6 +45,42 @@ fn bench_sparse_full_read_zarr() {
     );
 }
 
+/// Writes of `i64`-indexed matrices, which are narrowed to `i32`, and of `i32` ones, which aren't.
+fn bench_write<B: Backend>() {
+    let dir = tempdir().unwrap();
+    let rows = bench_param("ANNDATA_BENCH_ROWS", 100_000);
+    let cols = bench_param("ANNDATA_BENCH_COLS", 20_000);
+    let per_row = bench_param("ANNDATA_BENCH_PER_ROW", 64);
+    let repeats = bench_param("ANNDATA_BENCH_REPEATS", 5);
+
+    let csr_i64 = make_csr::<i64>(rows, cols, per_row);
+    let csr_i32 = make_csr::<i32>(rows, cols, per_row);
+    let adata = AnnData::<B>::new(dir.path().join("sparse-write")).unwrap();
+    println!(
+        "\n=== {} write {rows}x{cols}, nnz={} ===",
+        B::NAME,
+        csr_i64.nnz()
+    );
+    time_it("write CsMatI<f32,i64,u64> (narrowed)", repeats, || {
+        adata.set_x(&csr_i64).unwrap()
+    });
+    time_it("write CsMatI<f32,i32,u64>", repeats, || {
+        adata.set_x(&csr_i32).unwrap()
+    });
+}
+
+#[test]
+#[ignore = "manual sparse HDF5 write benchmark"]
+fn bench_sparse_write_h5() {
+    bench_write::<H5>();
+}
+
+#[test]
+#[ignore = "manual sparse Zarr write benchmark"]
+fn bench_sparse_write_zarr() {
+    bench_write::<Zarr>();
+}
+
 /// Full reads of a real dataset, as `ArrayData` and as a concrete `CsMatI`.
 fn bench_real<B: Backend>(path_var: &str, default_path: &str) {
     let path = std::env::var(path_var).unwrap_or_else(|_| default_path.to_string());

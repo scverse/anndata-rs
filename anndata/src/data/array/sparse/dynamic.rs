@@ -72,6 +72,35 @@ where
     }
 }
 
+impl<T: SpIndex + num::Integer + num::FromPrimitive> DynSparseMatrix<T> {
+    /// Convert the index type, failing if an index doesn't fit.
+    fn cast_index<U: SpIndex + num::Integer + num::FromPrimitive>(
+        self,
+    ) -> Result<DynSparseMatrix<U>> {
+        fn cast<N, T: SpIndex, U: SpIndex + num::FromPrimitive>(
+            mat: CsMatI<N, T, u64>,
+        ) -> Result<CsMatI<N, U, u64>> {
+            let (shape, storage) = (mat.shape(), mat.storage());
+            let (indptr, indices, data) = mat.into_raw_storage();
+            let indices = indices
+                .into_iter()
+                .map(|i| <U as num::FromPrimitive>::from_usize(i.index()))
+                .collect::<Option<Vec<U>>>()
+                .with_context(|| {
+                    format!("sparse indices don't fit in {}", std::any::type_name::<U>())
+                })?;
+            // SAFETY: only the index type changed, not the structure.
+            Ok(unsafe { CsMatI::new_unchecked(storage, shape, indptr, indices, data) })
+        }
+        macro_rules! fun {
+            ($variant:ident, $mat:expr) => {
+                Ok(DynSparseMatrix::$variant(cast($mat)?))
+            };
+        }
+        crate::macros::dyn_map!(self, DynSparseMatrix, fun)
+    }
+}
+
 // Dynamic sparse matrix implementations.
 
 impl<T: SpIndex + BackendData + num::Integer + num::FromPrimitive> Element for DynSparseMatrix<T> {
@@ -474,13 +503,15 @@ macro_rules! impl_tryfrom_dynind_to_dynsparse {
                 type Error = anyhow::Error;
 
                 fn try_from(value: DynIndSparseMatrix) -> Result<Self> {
+                    // Writing narrows indices to i32, so other index types are cast.
+                    macro_rules! cast {
+                        ($variant:ident, $mat:expr) => {
+                            $mat.cast_index()
+                        };
+                    }
                     match value {
                         DynIndSparseMatrix::$index_variant(data) => Ok(data),
-                        _ => bail!(
-                            "Cannot convert DynIndSparseMatrix with index type {:?} to DynSparseMatrix<{}>",
-                            value.data_type(),
-                            stringify!($index_type)
-                        ),
+                        _ => crate::macros::dyn_index_map!(value, DynIndSparseMatrix, cast),
                     }
                 }
             }

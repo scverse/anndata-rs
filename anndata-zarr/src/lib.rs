@@ -428,6 +428,13 @@ impl DatasetOp<Zarr> for ZarrDataset {
         self.dataset.shape().iter().map(|x| *x as usize).collect()
     }
 
+    fn write_block_shape(&self) -> Option<Shape> {
+        // With sharding, the chunk grid is the shard grid, and a shard is rewritten whole.
+        let origin = vec![0; self.dataset.dimensionality()];
+        let shape = self.dataset.chunk_shape(&origin).ok()?;
+        Some(shape.iter().map(|x| x.get() as usize).collect())
+    }
+
     fn reshape(&mut self, shape: &Shape) -> Result<()> {
         self.dataset
             .set_shape(shape.as_ref().iter().map(|x| *x as u64).collect())?;
@@ -934,6 +941,8 @@ mod tests {
                 .unwrap();
             dataset.write_array_slice(arr.view().into(), s![.., ..].as_ref())?;
             assert_eq!(dataset.dataset.chunk_grid_shape().to_vec(), vec![2, 2]);
+            // writes go a shard at a time, not an inner chunk at a time
+            assert_eq!(dataset.write_block_shape(), Some(vec![54, 54].into()));
             Ok(())
         })
     }

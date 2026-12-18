@@ -337,15 +337,11 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData> Writable for CsrNonCanonica
             self.values.as_slice().into(),
             get_default_write_config(),
         )?;
-        group.new_array_dataset(
-            "indptr",
-            self.offsets.as_slice().into(),
-            get_default_write_config(),
-        )?;
-        group.new_array_dataset(
-            "indices",
-            self.indices.as_slice().into(),
-            get_default_write_config(),
+        super::sprs::write_indptr_indices::<B, _>(
+            &group,
+            &self.offsets,
+            &self.indices,
+            self.num_cols.max(self.offsets.len().saturating_sub(1)),
         )?;
         Ok(DataContainer::Group(group))
     }
