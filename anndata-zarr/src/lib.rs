@@ -4,12 +4,12 @@ use anndata::{
 };
 
 use anyhow::{Context, Result, bail};
-use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, SliceInfoElem};
+use ndarray::{Array, ArrayView, Axis, CowArray, Dimension, IxDyn};
 use object_store::ObjectStore;
 use std::{
     borrow::Cow,
     num::NonZeroU64,
-    ops::{Deref, Index},
+    ops::Deref,
     path::{Path, PathBuf},
 };
 use std::{sync::Arc, vec};
@@ -567,33 +567,28 @@ where
     T: Clone,
     D: Dimension,
 {
-    let arr = arr.into_dyn();
-    let slices = info
-        .as_ref()
-        .iter()
-        .map(|x| match x.as_ref() {
-            SelectInfoElem::Slice(slice) => Some(SliceInfoElem::from(*slice)),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    if let Some(slices) = slices {
-        arr.slice(slices.as_slice()).into_owned()
-    } else {
-        let shape = arr.shape();
-        let select: Vec<_> = info
-            .as_ref()
-            .iter()
-            .zip(shape)
-            .map(|(x, n)| SelectInfoElemBounds::new(x.as_ref(), *n))
-            .collect();
-        let new_shape = select.iter().map(|x| x.len()).collect::<Vec<_>>();
-        ArrayD::from_shape_fn(new_shape, |idx| {
-            let new_idx: Vec<_> = (0..idx.ndim()).map(|i| select[i].index(idx[i])).collect();
-            arr.index(new_idx.as_slice()).clone()
-        })
+    let mut view = arr.into_dyn();
+    let bounds = SelectInfoBounds::new(&info, &view.shape().into());
+    // Slice the view, then copy only once per indexed axis
+    let mut picks = Vec::new();
+    for (axis, x) in bounds.iter().enumerate() {
+        match x {
+            &SelectInfoElemBounds::Slice(s) => view.slice_axis_inplace(
+                Axis(axis),
+                ndarray::Slice::new(s.start as isize, Some(s.end as isize), s.step),
+            ),
+            SelectInfoElemBounds::Index(idx) => picks.push((axis, *idx)),
+        }
     }
-    .into_dimensionality::<D>()
-    .unwrap()
+    let mut picks = picks.into_iter();
+    let mut out = match picks.next() {
+        Some((axis, idx)) => view.select(Axis(axis), idx),
+        None => view.to_owned(),
+    };
+    for (axis, idx) in picks {
+        out = out.select(Axis(axis), idx);
+    }
+    out.into_dimensionality::<D>().unwrap()
 }
 
 fn str_to_prefix(s: &str) -> StorePrefix {

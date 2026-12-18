@@ -322,14 +322,16 @@ where
     // Test that each lane has strictly monotonically increasing minor indices, i.e.
     // minor indices within a lane are sorted, unique. In addition, each minor index
     // must be in bounds with respect to the minor dimension.
+    // Unsorted and duplicate indices don't stop the scan, so out-of-bounds ones are still found.
     let mut has_duplicate_entries = false;
+    let mut has_unsorted_entries = false;
     {
         for lane_idx in 0..nrows {
             let range_start = indptr[lane_idx].to_usize().unwrap();
             let range_end = indptr[lane_idx + 1].to_usize().unwrap();
 
             // Test that major offsets are monotonically increasing
-            if range_start > range_end {
+            if range_start > range_end || range_end > indices.len() {
                 return Err(NonmonotonicOffsets);
             }
 
@@ -341,14 +343,14 @@ where
             let mut prev = None;
 
             while let Some(next) = iter.next().copied() {
-                let next_usize = next.to_usize().unwrap();
-                if next_usize >= ncols {
-                    return Err(MinorIndexOutOfBounds);
-                }
+                let next_usize = match next.to_usize() {
+                    Some(n) if n < ncols => n,
+                    _ => return Err(MinorIndexOutOfBounds),
+                };
 
                 if let Some(prev) = prev {
                     if prev > next_usize {
-                        return Err(NonmonotonicMinorIndices);
+                        has_unsorted_entries = true;
                     } else if prev == next_usize {
                         has_duplicate_entries = true;
                     }
@@ -358,7 +360,9 @@ where
         }
     }
 
-    if has_duplicate_entries {
+    if has_unsorted_entries {
+        Err(NonmonotonicMinorIndices)
+    } else if has_duplicate_entries {
         Err(DuplicateEntry)
     } else {
         Ok(())

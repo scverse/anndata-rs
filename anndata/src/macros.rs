@@ -80,13 +80,16 @@ macro_rules! dyn_index_map {
 macro_rules! dyn_index_match {
     ($scalar:expr, $enum:ident, $inner_macro:ident) => {
         match $scalar {
-            $enum::I16 => $inner_macro!(i16, I16),
+            // sprs has no 8-bit index types, so these are read widened
+            $enum::I8 | $enum::I16 => $inner_macro!(i16, I16),
             $enum::I32 => $inner_macro!(i32, I32),
             $enum::I64 => $inner_macro!(i64, I64),
-            $enum::U16 => $inner_macro!(u16, U16),
+            $enum::U8 | $enum::U16 => $inner_macro!(u16, U16),
             $enum::U32 => $inner_macro!(u32, U32),
             $enum::U64 => $inner_macro!(u64, U64),
-            _ => bail!("This is not a valid index type for a sparse matrix"),
+            $enum::String | $enum::Bool | $enum::F32 | $enum::F64 => {
+                bail!("This is not a valid index type for a sparse matrix")
+            }
         }
     };
 }

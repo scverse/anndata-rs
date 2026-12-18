@@ -3,7 +3,6 @@ use anndata::*;
 use anndata::data::index::Interval;
 use anndata::data::{
     DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem,
-    SelectInfoElemBounds,
 };
 use anyhow::Result;
 use itertools::Itertools;
@@ -310,8 +309,15 @@ pub fn select_strat(n: usize) -> BoxedStrategy<SelectInfoElem> {
         Just(Vec::new().into()).boxed()
     } else {
         let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(|i| i.into());
-        let slice = (0..n).prop_flat_map(move |start| {
-            (Just(start), (start + 1)..=n).prop_map(|(start, stop)| (start..stop).into())
+        let step = prop_oneof![Just(1), Just(2), Just(-1), Just(-2)];
+        let slice = (0..n, step).prop_flat_map(move |(start, step)| {
+            ((start + 1)..=n).prop_map(move |stop| {
+                SelectInfoElem::Slice(ndarray::Slice::new(
+                    start as isize,
+                    Some(stop as isize),
+                    step,
+                ))
+            })
         });
         prop_oneof![indices, slice,].boxed()
     }
@@ -398,10 +404,18 @@ pub fn array_select(arr: &ArrayData, select: &[SelectInfoElem]) -> ArrayData {
     }
 }
 
+/// The indices `select` picks from an axis of length `dim`, with ndarray's slicing as reference.
+fn select_indices(select: &SelectInfoElem, dim: usize) -> Vec<usize> {
+    match select {
+        SelectInfoElem::Index(idx) => idx.clone(),
+        SelectInfoElem::Slice(s) => Array::from_iter(0..dim).slice_axis(Axis(0), *s).to_vec(),
+    }
+}
+
 fn dense_select<T: Clone>(arr: &ArrayD<T>, select: &[SelectInfoElem]) -> ArrayD<T> {
     let mut result = arr.clone();
     for (axis, &dim) in arr.shape().iter().enumerate() {
-        let idx = SelectInfoElemBounds::new(&select[axis], dim).to_vec();
+        let idx = select_indices(&select[axis], dim);
         result = ndarray::ArrayRef::select(&result, Axis(axis), &idx);
     }
     result
@@ -412,8 +426,8 @@ fn sparse_select<N: Clone, I: SpIndex>(
     mat: &CsMatI<N, I, u64>,
     select: &[SelectInfoElem],
 ) -> CsMatI<N, I, u64> {
-    let rows = SelectInfoElemBounds::new(&select[0], mat.rows()).to_vec();
-    let cols = SelectInfoElemBounds::new(&select[1], mat.cols()).to_vec();
+    let rows = select_indices(&select[0], mat.rows());
+    let cols = select_indices(&select[1], mat.cols());
     let (outer, inner) = if mat.is_csr() {
         (&rows, &cols)
     } else {

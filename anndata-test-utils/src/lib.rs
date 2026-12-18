@@ -451,6 +451,15 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
                 result.is_err(),
                 "corrupt sparse fixture should fail: {name}"
             );
+
+            // `ArrayData` falls back to non-canonical CSR, which may only have unsorted indices
+            let result = AnnData::<B>::open(B::open(&path).unwrap())
+                .and_then(|adata| adata.x().get::<ArrayData>().map(|_| ()));
+            assert_eq!(
+                result.is_ok(),
+                name == "csr_unsorted_indices",
+                "{name}: {result:?}"
+            );
         }
 
         // The valid fixture (with int32 indptr) can be read partially
@@ -463,6 +472,30 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
             .unwrap()
             .unwrap();
         assert_eq!(sliced, CsMatI::new((1, 3), vec![0, 1], vec![1], vec![3]));
+
+        // int8 indices, which sprs has no index type for, are read as int16
+        let path = dir.join("valid_csr_i8");
+        write_sparse_x::<B>(&path, &valid_csr);
+        let file = B::open_rw(&path).unwrap();
+        let group = file.open_group("X").unwrap();
+        group.delete("indices").unwrap();
+        let indices: Vec<i8> = valid_csr.indices.iter().map(|&i| i as i8).collect();
+        group
+            .new_array_dataset("indices", indices.as_slice().into(), Default::default())
+            .unwrap();
+        file.close().unwrap();
+        let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
+        let read: CsMatI<i64, i16, u64> = adata
+            .x()
+            .get::<ArrayData>()
+            .unwrap()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            read,
+            CsMatI::new((2, 3), vec![0, 2, 3], vec![0, 2, 1], vec![1, 2, 3])
+        );
     });
 }
 
@@ -592,6 +625,14 @@ where
         prop_assert_eq!(
             adata.obsm().get_item_slice::<ArrayData, _>("test", &select).unwrap().unwrap(),
             array_select(&x, select.as_slice())
+        );
+
+        // missing trailing axes are fully selected
+        let mut padded = select.clone();
+        padded[1..].fill(SelectInfoElem::full());
+        prop_assert_eq!(
+            adata.obsm().get_item_slice::<ArrayData, _>("test", &select[..1]).unwrap().unwrap(),
+            array_select(&x, padded.as_slice())
         );
     });
 }

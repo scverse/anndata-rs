@@ -112,7 +112,9 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Writable for DynCsrNon
     }
 }
 
-impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Readable for DynCsrNonCanonical<I> {
+impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Readable
+    for DynCsrNonCanonical<I>
+{
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
         match container {
             DataContainer::Group(group) => {
@@ -273,6 +275,24 @@ impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
         }
     }
 
+    /// Reject anything but the unsorted or duplicate indices a non-canonical CSR may have.
+    fn validated(self) -> Result<Self>
+    where
+        I: num::Integer,
+    {
+        use crate::data::utils::{FormatError, check_format};
+        ensure!(
+            self.indices.len() == self.values.len(),
+            "cannot read csr matrix: indices and data have different lengths",
+        );
+        match check_format(self.num_rows, self.num_cols, &self.offsets, &self.indices) {
+            Ok(()) | Err(FormatError::DuplicateEntry | FormatError::NonmonotonicMinorIndices) => {
+                Ok(self)
+            }
+            Err(e) => bail!("cannot read csr matrix: {e:?}"),
+        }
+    }
+
     pub fn canonicalize(self) -> Result<CsMatI<N, I, u64>, Self>
     where
         I: num::Integer,
@@ -365,7 +385,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData> Writable for CsrNonCanonica
     }
 }
 
-impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive> Readable
+impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Readable
     for CsrNonCanonical<N, I>
 {
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
@@ -386,13 +406,14 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive> Readab
             },
         );
 
-        Ok(Self::from_csr_data(
+        Self::from_csr_data(
             shape[0] as usize,
             shape[1] as usize,
             indptr?,
             indices?,
             data?,
-        ))
+        )
+        .validated()
     }
 }
 
@@ -457,6 +478,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 indices?,
                 data?,
             )
+            .validated()?
             .select_axis(1, info[1])
         } else {
             Self::read(container)?.select(&info)
