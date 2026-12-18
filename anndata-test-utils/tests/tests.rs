@@ -1,7 +1,7 @@
 use anndata::concat::{JoinType, concat};
 use anndata::data::SelectInfoElem;
 use anndata::reader::MMReader;
-use anndata::{AnnData, AnnDataOp, ArrayElemOp, Backend, Selectable};
+use anndata::{AnnData, AnnDataOp, ArrayElemOp, AxisArraysOp, Backend, Selectable};
 use anndata_hdf5::H5;
 use anndata_test_utils as utils;
 use anndata_test_utils::with_tmp_dir;
@@ -172,18 +172,26 @@ fn test_concat_sparse_outer() {
 
         let x1 = CsMatI::<i64, i64, u64>::new((2, 2), vec![0, 2, 3], vec![0, 1, 1], vec![1, 2, 3]);
         let x2 = CsMatI::<i64, i64, u64>::new((1, 2), vec![0, 2], vec![0, 1], vec![4, 5]);
-        adata1.set_x(x1).unwrap();
+        adata1.set_x(x1.clone()).unwrap();
         adata1
             .set_obs_names(vec!["o1".to_string(), "o2".to_string()].into())
             .unwrap();
         adata1
             .set_var_names(vec!["a".to_string(), "b".to_string()].into())
             .unwrap();
-        adata2.set_x(x2).unwrap();
+        adata2.set_x(x2.clone()).unwrap();
         adata2.set_obs_names(vec!["o3".to_string()].into()).unwrap();
         adata2
             .set_var_names(vec!["b".to_string(), "c".to_string()].into())
             .unwrap();
+        // layers must be aligned to the joined vars like X
+        adata1.layers().add("counts", x1).unwrap();
+        adata2.layers().add("counts", x2).unwrap();
+        // obsp must be combined block-diagonally
+        let p1 = CsMatI::<i64, i64, u64>::new((2, 2), vec![0, 1, 2], vec![1, 0], vec![6, 7]);
+        let p2 = CsMatI::<i64, i64, u64>::new((1, 1), vec![0, 1], vec![0], vec![8]);
+        adata1.obsp().add("conn", p1).unwrap();
+        adata2.obsp().add("conn", p2).unwrap();
 
         concat::<_, _, String>(&[adata1, adata2], JoinType::Outer, None, None, &output).unwrap();
 
@@ -196,6 +204,28 @@ fn test_concat_sparse_outer() {
         assert_eq!(
             output.x().get::<CsMatI<i64, i64, u64>>().unwrap().unwrap(),
             expected
+        );
+        assert_eq!(
+            output
+                .layers()
+                .get_item::<CsMatI<i64, i64, u64>>("counts")
+                .unwrap()
+                .unwrap(),
+            expected
+        );
+        let expected_obsp = CsMatI::<i64, i64, u64>::new(
+            (3, 3),
+            vec![0, 1, 2, 3],
+            vec![1, 0, 2],
+            vec![6, 7, 8],
+        );
+        assert_eq!(
+            output
+                .obsp()
+                .get_item::<CsMatI<i64, i64, u64>>("conn")
+                .unwrap()
+                .unwrap(),
+            expected_obsp
         );
     });
 }

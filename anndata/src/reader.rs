@@ -31,22 +31,12 @@ impl MMReader {
     }
 
     pub fn obs_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
-        let reader = open_file(path)?;
-        let obs_names: Result<DataFrameIndex> = reader
-            .lines()
-            .map(|line| Ok(line?.split('\t').next().unwrap().to_string()))
-            .collect();
-        self.obs_names = Some(obs_names?);
+        self.obs_names = Some(read_names(path)?);
         Ok(self)
     }
 
     pub fn var_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
-        let reader = open_file(path)?;
-        let var_names: Result<DataFrameIndex> = reader
-            .lines()
-            .map(|line| Ok(line?.split('\t').next().unwrap().to_string()))
-            .collect();
-        self.var_names = Some(var_names?);
+        self.var_names = Some(read_names(path)?);
         Ok(self)
     }
 
@@ -65,26 +55,33 @@ impl MMReader {
             );
             let pattern = data_type == DataType::Pattern;
             let (rows, cols, iter) =
-                read_sorted_mm_body_from_bufread::<_, f64>(&mut self.reader, pattern);
+                read_sorted_mm_body_from_bufread::<_, f64>(&mut self.reader, pattern)?;
             let mut entries = iter.peekable();
             // One (possibly empty) row per row index, so that empty rows are kept.
             let row_iter = (0..rows).map(move |r| {
-                let mut row = Vec::new();
-                while let Some((_, j, v)) = entries.next_if(|e| e.0 == r) {
-                    row.push((j as i64, v));
+                // errors are taken too, so `try_collect` returns them
+                let row = entries
+                    .peeking_take_while(|e| e.as_ref().map_or(true, |&(i, ..)| i == r))
+                    .map_ok(|(_, j, v)| (j as i64, v))
+                    .try_collect()?;
+                if let Some(Ok((i, ..))) = entries.peek() {
+                    ensure!(
+                        (r + 1..rows).contains(i),
+                        "MatrixMarket row {} is out of order or out of range",
+                        i + 1
+                    );
                 }
-                if let Some(e) = entries.peek() {
-                    assert!(e.0 > r, "MatrixMarket file is not sorted by row");
-                }
-                row
+                Ok(row)
             });
-            output.set_x_from_iter(row_iter.chunks(2000).into_iter().map(|x| {
-                let (r, c, indptr, indices, data) =
-                    to_csr_data(x.into_iter().collect::<Vec<_>>(), cols);
-                let cs = CsMatI::try_new((r, c), indptr, indices, data).unwrap();
-
-                DynIndSparseMatrix::from(DynSparseMatrix::from(cs))
-            }))?;
+            let chunks = row_iter.chunks(2000);
+            let mats = chunks.into_iter().map(|rows| {
+                let rows: Vec<_> = rows.try_collect()?;
+                let (r, c, indptr, indices, data) = to_csr_data(rows, cols);
+                let cs = CsMatI::try_new((r, c), indptr, indices, data).map_err(|(.., e)| e)?;
+                anyhow::Ok(DynIndSparseMatrix::from(DynSparseMatrix::from(cs)))
+            });
+            // the writer gets an iterator that stops at the first error, which is then returned
+            itertools::process_results(mats, |mats| output.set_x_from_iter(mats))??;
         } else {
             output.set_x(read_matrix_market_from_bufread(&mut self.reader)?)?;
         }
@@ -96,6 +93,17 @@ impl MMReader {
         }
         Ok(())
     }
+}
+
+/// Reads the first tab-separated column of each line.
+fn read_names<P: AsRef<Path>>(path: P) -> Result<DataFrameIndex> {
+    Ok(open_file(path)?
+        .lines()
+        .map_ok(|mut line| {
+            line.truncate(line.find('\t').unwrap_or(line.len()));
+            line
+        })
+        .try_collect()?)
 }
 
 fn open_file<P: AsRef<Path>>(file: P) -> Result<Box<dyn BufRead>> {
@@ -192,7 +200,11 @@ pub(crate) enum SymmetryMode {
 fn read_sorted_mm_body_from_bufread<R, T>(
     reader: &mut R,
     pattern: bool,
-) -> (usize, usize, impl Iterator<Item = (usize, usize, T)> + '_)
+) -> Result<(
+    usize,
+    usize,
+    impl Iterator<Item = Result<(usize, usize, T)>> + '_,
+)>
 where
     R: io::BufRead,
     T: Copy + std::str::FromStr + num::One,
@@ -203,7 +215,7 @@ where
     // The header is followed by any number of comment or empty lines, skip
     'header: loop {
         line.clear();
-        let len = reader.read_line(&mut line).unwrap();
+        let len = reader.read_line(&mut line)?;
         if len == 0 || line.starts_with('%') {
             continue 'header;
         }
@@ -217,11 +229,11 @@ where
         let mut infos = line
             .split_whitespace()
             .filter_map(|s| s.parse::<usize>().ok());
-        let rows = infos.next().ok_or(BadMatrixMarketFile).unwrap();
-        let cols = infos.next().ok_or(BadMatrixMarketFile).unwrap();
-        let entries = infos.next().ok_or(BadMatrixMarketFile).unwrap();
+        let rows = infos.next().ok_or(BadMatrixMarketFile)?;
+        let cols = infos.next().ok_or(BadMatrixMarketFile)?;
+        let entries = infos.next().ok_or(BadMatrixMarketFile)?;
         if infos.next().is_some() {
-            panic!("BadMatrixMarketFile");
+            anyhow::bail!(BadMatrixMarketFile);
         }
         (rows, cols, entries)
     };
@@ -230,7 +242,7 @@ where
         // skip empty lines (no comment line should appear)
         'empty_lines: loop {
             line.clear();
-            let len = reader.read_line(&mut line).unwrap();
+            let len = reader.read_line(&mut line)?;
             // check for an all whitespace line
             if len != 0 && line.split_whitespace().next().is_none() {
                 continue 'empty_lines;
@@ -247,25 +259,23 @@ where
         let row = entry
             .next()
             .ok_or(BadMatrixMarketFile)
-            .and_then(|s| s.parse::<usize>().or(Err(BadMatrixMarketFile)))
-            .unwrap();
+            .and_then(|s| s.parse::<usize>().or(Err(BadMatrixMarketFile)))?;
         let col = entry
             .next()
             .ok_or(BadMatrixMarketFile)
-            .and_then(|s| s.parse::<usize>().or(Err(BadMatrixMarketFile)))
-            .unwrap();
+            .and_then(|s| s.parse::<usize>().or(Err(BadMatrixMarketFile)))?;
         // MatrixMarket indices are 1-based
-        let row = row.checked_sub(1).ok_or(BadMatrixMarketFile).unwrap();
-        let col = col.checked_sub(1).ok_or(BadMatrixMarketFile).unwrap();
-        let val: T = parse_value(&mut entry, pattern).unwrap();
+        let row = row.checked_sub(1).ok_or(BadMatrixMarketFile)?;
+        let col = col.checked_sub(1).ok_or(BadMatrixMarketFile)?;
+        let val: T = parse_value(&mut entry, pattern)?;
 
         if entry.next().is_some() {
-            panic!("BadMatrixMarketFile");
+            anyhow::bail!(BadMatrixMarketFile);
         }
-        (row, col, val)
+        Ok((row, col, val))
     })
     .take(entries);
-    (rows, cols, iter)
+    Ok((rows, cols, iter))
 }
 
 fn read_matrix_market_from_bufread<R>(reader: &mut R) -> Result<ArrayData, IoError>
@@ -469,9 +479,9 @@ mod tests {
 
     fn read_f64(mtx: &str) -> CsMatI<f64, i64, u64> {
         read_matrix_market_from_bufread(&mut mtx.as_bytes())
-            .unwrap()
+            .expect("Could not read file")
             .try_into()
-            .unwrap()
+            .expect("Could not convert into f64 CS matrix")
     }
 
     #[test]

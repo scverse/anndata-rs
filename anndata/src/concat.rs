@@ -1,10 +1,13 @@
 use crate::data::utils::array_major_minor_index_default;
-use crate::data::{ArrayData, Data, DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix};
+use crate::data::{
+    ArrayData, Data, DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix, Element,
+};
 use crate::{AnnDataOp, ArrayElemOp, AxisArraysOp, ElemCollectionOp, HasShape};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexSet;
 use itertools::Itertools;
 use log::warn;
+use mitsein::{slice1::Slice1, vec1::Vec1};
 use polars::chunked_array::builder::CategoricalChunkedBuilder;
 use polars::frame::DataFrame;
 use polars::prelude::{AnyValue, Categorical32Type, Column, DataType, IntoLazy, NamedFrom};
@@ -24,7 +27,7 @@ pub enum JoinType {
 /// It also concatenates associated data structures such as `obsm`, `obsp`, `layers`, and shared `uns` elements.
 ///
 /// # Arguments
-/// - `adatas`: A slice of AnnData objects to concatenate.
+/// - `adatas`: A non-empty slice of AnnData objects to concatenate.
 /// - `join`: The type of join to perform on the variables (`var`).
 /// - `label`: An optional label for the keys column in `obs`.
 /// - `keys`: An optional slice of keys to label each AnnData object in `obs`.
@@ -41,38 +44,39 @@ where
     O: AnnDataOp,
     S: ToString,
 {
+    let adatas = Slice1::try_from_slice(adatas)
+        .map_err(|_| anyhow::anyhow!("need at least one AnnData object to concatenate"))?;
+
     // Concatenate var_names
     let common_vars = adatas
-        .iter()
+        .iter1()
         .map(|x| x.var_names().into_iter().collect::<IndexSet<_>>());
     let common_vars: IndexSet<String> = match join {
         JoinType::Inner => common_vars.reduce(|a, b| a.intersection(&b).cloned().collect()),
         JoinType::Outer => common_vars.reduce(|a, b| a.union(&b).cloned().collect()),
-    }
-    .unwrap();
+    };
     out.set_var_names(common_vars.iter().cloned().collect())?;
 
     // Concatenate vars
     {
         let df_var = adatas
-            .iter()
+            .iter1()
             .map(|adata| {
-                let var = adata.read_var().unwrap();
+                let var = adata.read_var()?;
                 let var_names = adata.var_names();
                 // Creating the series
-                let columns = var
+                let columns: Vec<_> = var
                     .columns()
                     .iter()
                     .map(|s| align_series(s, &var_names, &common_vars))
-                    .collect::<Result<Vec<_>>>()?;
+                    .try_collect()?;
                 Ok(DataFrame::new_infer_height(columns)?)
             })
             .reduce(|a, b| {
                 let mut a = a?;
                 merge_df(&mut a, &b?)?;
                 anyhow::Ok(a)
-            })
-            .unwrap()?;
+            })?;
         out.set_var(df_var)?;
     }
 
@@ -81,18 +85,15 @@ where
         let obs_names = adatas.iter().flat_map(|adata| adata.obs_names()).collect();
         out.set_obs_names(obs_names)?;
 
-        let mut dfs = adatas
-            .iter()
-            .map(|adata| adata.read_obs().unwrap())
-            .collect::<Vec<_>>();
+        let mut dfs: Vec<DataFrame> = adatas.iter().map(|adata| adata.read_obs()).try_collect()?;
         if let Some(keys) = keys {
-            dfs.iter_mut().zip_eq(keys.iter()).for_each(|(df, key)| {
+            for (df, key) in dfs.iter_mut().zip_eq(keys.iter()) {
                 let s = Series::new(
                     label.unwrap_or("label").into(),
                     vec![key.to_string(); df.height()],
                 );
-                df.insert_column(0, s.into()).unwrap();
-            });
+                df.insert_column(0, s.into())?;
+            }
         }
         let dfs = dfs.into_iter().map(|df| df.lazy()).collect::<Vec<_>>();
         let mut args = polars::prelude::UnionArgs::default();
@@ -108,67 +109,85 @@ where
     if adatas.iter().any(|adata| adata.x().is_none()) {
         warn!("Some AnnData objects have no X matrix. The concatenated X matrix will be None.");
     } else {
-        out.set_x_from_iter(concat_x(adatas, &common_vars))?;
+        // the writer gets an iterator that stops at the first error, which is then returned
+        let xs = align_vars(adatas, &common_vars, |adata| adata.x().get());
+        itertools::process_results(xs, |iter| out.set_x_from_iter(iter))??;
     }
 
     // Concatenate obsm
     {
         let obsm: Vec<_> = adatas.iter().map(|x| x.obsm()).collect();
-        let common_keys = obsm
-            .iter()
-            .map(|x| x.keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap();
+        let common_keys = adatas
+            .iter1()
+            .map(|x| x.obsm().keys().into_iter().collect::<IndexSet<_>>())
+            .reduce(|a, b| a.intersection(&b).cloned().collect());
         for key in common_keys {
-            let arr = concat_axis_arrays(&obsm, &key);
-            out.obsm().add_iter(&key, arr)?;
+            let arrs = concat_axis_arrays(&obsm, &key)?;
+            itertools::process_results(arrs, |arrs| out.obsm().add_iter(&key, arrs))??;
         }
     }
 
-    // Concatenate obsp
+    // Concatenate obsp block-diagonally: pairs from different objects stay empty
     {
-        let obsp: Vec<_> = adatas.iter().map(|x| x.obsp()).collect();
-        let common_keys = obsp
-            .iter()
-            .map(|x| x.keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap();
+        let common_keys = adatas
+            .iter1()
+            .map(|x| x.obsp().keys().into_iter().collect::<IndexSet<_>>())
+            .reduce(|a, b| a.intersection(&b).cloned().collect());
+        let n_obs_total: usize = adatas.iter().map(|adata| adata.n_obs()).sum();
         for key in common_keys {
-            let arr = concat_axis_arrays(&obsp, &key);
-            out.obsp().add_iter(&key, arr)?;
+            let mut offset = 0;
+            let blocks = adatas.iter().map(|adata| {
+                let n_obs = adata.n_obs();
+                let cols: Vec<_> = (0..n_obs_total)
+                    .map(|i| (offset..offset + n_obs).contains(&i).then(|| i - offset))
+                    .collect();
+                offset += n_obs;
+                let arr: ArrayData = adata
+                    .obsp()
+                    .get_item(&key)?
+                    .with_context(|| format!("obsp[{key:?}] disappeared during concatenation"))?;
+                ensure!(
+                    arr.shape().as_ref() == [n_obs, n_obs],
+                    "obsp[{key:?}] has shape {}, expected ({n_obs}, {n_obs})",
+                    arr.shape()
+                );
+                index_array(arr, &(0..n_obs).map(Some).collect::<Vec<_>>(), &cols)
+            });
+            itertools::process_results(blocks, |blocks| out.obsp().add_iter(&key, blocks))??;
         }
     }
 
-    // Concat layers
+    // Concat layers, aligned to the joined vars like X
     {
-        let layers: Vec<_> = adatas.iter().map(|x| x.layers()).collect();
-        let common_keys = layers
-            .iter()
-            .map(|x| x.keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap();
+        let common_keys = adatas
+            .iter1()
+            .map(|x| x.layers().keys().into_iter().collect::<IndexSet<_>>())
+            .reduce(|a, b| a.intersection(&b).cloned().collect());
         for key in common_keys {
-            let arr = concat_axis_arrays(&layers, &key);
-            out.layers().add_iter(&key, arr)?;
+            let arrs = align_vars(adatas, &common_vars, |adata| adata.layers().get_item(&key));
+            itertools::process_results(arrs, |arrs| out.layers().add_iter(&key, arrs))??;
         }
     }
 
     // Add shared uns elements.
     {
-        let uns: Vec<_> = adatas.iter().map(|x| x.uns()).collect();
-        let common_keys = uns
-            .iter()
-            .map(|x| x.keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap();
+        let uns: Vec1<_> = adatas.iter1().map(|x| x.uns()).collect1();
+        let common_keys = adatas
+            .iter1()
+            .map(|x| x.uns().keys().into_iter().collect::<IndexSet<_>>())
+            .reduce(|a, b| a.intersection(&b).cloned().collect());
+        let (first, rest) = uns.split_first();
         for key in common_keys {
-            if uns
-                .iter()
-                .map(|x| x.get_item::<Data>(&key).unwrap().unwrap())
-                .all_equal()
-            {
-                out.uns()
-                    .add(&key, uns.first().unwrap().get_item::<Data>(&key)?.unwrap())?;
+            let Some(value) = first.get_item::<Data>(&key)? else {
+                continue;
+            };
+            // stops reading at the first error or mismatch
+            let all_equal = itertools::process_results(
+                rest.iter().map(|x| x.get_item::<Data>(&key)),
+                |mut items| items.all(|v| v.as_ref() == Some(&value)),
+            )?;
+            if all_equal {
+                out.uns().add(&key, value)?;
             }
         }
     }
@@ -184,15 +203,14 @@ fn merge_df(this: &mut DataFrame, other: &DataFrame) -> Result<()> {
         this.height() == other.height(),
         "DataFrames must have the same number of rows"
     );
-    other.columns().iter().try_for_each(|other_s| {
+    for other_s in other.columns() {
         let name = other_s.name();
         if let Some(i) = this.get_column_index(name) {
             let this_s = this.column(name)?;
             let new_column = this_s
-                .as_series()
-                .unwrap()
+                .as_materialized_series()
                 .iter()
-                .zip(other_s.as_series().unwrap().iter())
+                .zip(other_s.as_materialized_series().iter())
                 .map(|(this_v, other_v)| {
                     if other_v.is_null() {
                         this_v.clone()
@@ -210,13 +228,13 @@ fn merge_df(this: &mut DataFrame, other: &DataFrame) -> Result<()> {
                 DataType::Categorical(_, _) => {
                     let mut builder: CategoricalChunkedBuilder<Categorical32Type> =
                         CategoricalChunkedBuilder::new(name.clone(), dtype.clone());
-                    new_column.iter().for_each(|x| {
+                    for x in new_column.iter() {
                         if let Some(x) = x.get_str() {
-                            builder.append_str(x).unwrap();
+                            builder.append_str(x)?;
                         } else {
                             builder.append_null();
                         }
-                    });
+                    }
                     builder.finish().into_series()
                 }
                 _ => Series::from_any_values_and_dtype(name.clone(), &new_column, dtype, false)?,
@@ -225,8 +243,7 @@ fn merge_df(this: &mut DataFrame, other: &DataFrame) -> Result<()> {
         } else {
             this.insert_column(this.width(), other_s.clone())?;
         }
-        anyhow::Ok(())
-    })?;
+    }
     Ok(())
 }
 
@@ -242,14 +259,17 @@ fn align_series(
         DataType::Categorical(_, _) => {
             let mut builder: CategoricalChunkedBuilder<Categorical32Type> =
                 CategoricalChunkedBuilder::new(name.clone(), dtype.clone());
-            new_row_names.iter().for_each(|key| {
-                let item = row_names.get_index(key).map(|i| series.get(i).unwrap());
+            for key in new_row_names.iter() {
+                let item = row_names
+                    .get_index(key)
+                    .map(|i| series.get(i))
+                    .transpose()?;
                 if let Some(s) = item.as_ref().and_then(|x| x.get_str()) {
-                    builder.append_str(s).unwrap();
+                    builder.append_str(s)?;
                 } else {
                     builder.append_null();
                 }
-            });
+            }
             builder.finish().into_series()
         }
         _ => {
@@ -273,20 +293,22 @@ fn index_array(
     arr: ArrayData,
     row_indices: &[Option<usize>],
     col_indices: &[Option<usize>],
-) -> ArrayData {
+) -> Result<ArrayData> {
     macro_rules! fun_array {
         ($variant:ident, $value:expr) => {
             array_major_minor_index_default(
                 row_indices,
                 col_indices,
-                &$value.into_dimensionality().unwrap(),
+                &$value
+                    .into_dimensionality()
+                    .context("concatenating X with more than 2 dimensions is not supported")?,
             )
             .into()
         };
     }
 
     macro_rules! fun_csr {
-        ($variant:ident, $value:expr) => {{ DynSparseMatrix::$variant(index_csr(row_indices, col_indices, &$value)) }};
+        ($variant:ident, $value:expr) => {{ DynSparseMatrix::$variant(index_csr(row_indices, col_indices, &$value)?) }};
     }
 
     macro_rules! fun_ind {
@@ -296,18 +318,18 @@ fn index_array(
         };
     }
 
-    match arr {
+    Ok(match arr {
         ArrayData::Array(x) => crate::macros::dyn_map!(x, DynArray, fun_array),
         ArrayData::CsrMatrix(x) => crate::macros::dyn_index_map!(x, DynIndSparseMatrix, fun_ind),
-        _ => todo!(),
-    }
+        x => bail!("concatenating X of type {} is not supported", x.data_type()),
+    })
 }
 
 fn index_csr<N: Clone, T: SpIndex>(
     row_indices: &[Option<usize>],
     col_indices: &[Option<usize>],
     matrix: &CsMatI<N, T, u64>,
-) -> CsMatI<N, T, u64> {
+) -> Result<CsMatI<N, T, u64>> {
     debug_assert!(matrix.is_csr());
 
     // Map each source column to its position(s) in the aligned output. Missing
@@ -320,21 +342,23 @@ fn index_csr<N: Clone, T: SpIndex>(
     }
 
     let matrix_indptr = matrix.indptr();
-    let matrix_indptr = matrix_indptr.as_slice().unwrap();
+    let matrix_indptr = matrix_indptr
+        .as_slice()
+        .context("index_csr can only handle contiguous indptr")?;
     let mut output_indptr = Vec::with_capacity(row_indices.len() + 1);
     let mut output_indices = Vec::new();
     let mut output_data = Vec::new();
     let mut row = Vec::new();
     output_indptr.push(0);
 
-    for source_row in row_indices {
+    for source_row in row_indices.iter().copied() {
         if let Some(source_row) = source_row {
-            let start = matrix_indptr[*source_row] as usize;
-            let end = matrix_indptr[*source_row + 1] as usize;
+            let start = matrix_indptr[source_row] as usize;
+            let end = matrix_indptr[source_row + 1] as usize;
             row.clear();
 
             for i in start..end {
-                let source_col = matrix.indices()[i].to_usize().unwrap();
+                let source_col = matrix.indices()[i].index();
                 for &output_col in &col_mapping[source_col] {
                     row.push((output_col, matrix.data()[i].clone()));
                 }
@@ -351,21 +375,23 @@ fn index_csr<N: Clone, T: SpIndex>(
         output_indptr.push(output_indices.len() as u64);
     }
 
-    CsMatI::new(
+    Ok(CsMatI::new(
         (row_indices.len(), col_indices.len()),
         output_indptr,
         output_indices,
         output_data,
-    )
+    ))
 }
 
-fn concat_x<A: AnnDataOp>(
-    adatas: &[A],
-    common_vars: &IndexSet<String>,
-) -> impl Iterator<Item = ArrayData> {
+/// Reads one array per object with `get` and aligns its columns to `common_vars`.
+fn align_vars<'a, A: AnnDataOp>(
+    adatas: &'a [A],
+    common_vars: &'a IndexSet<String>,
+    get: impl Fn(&A) -> Result<Option<ArrayData>> + 'a,
+) -> impl Iterator<Item = Result<ArrayData>> + 'a {
     adatas.iter().map(move |adata| {
         let var_names = adata.var_names();
-        let arr = adata.x().get().unwrap().unwrap();
+        let arr = get(adata)?.context("array disappeared during concatenation")?;
         index_array(
             arr,
             &(0..adata.n_obs()).map(Some).collect::<Vec<_>>(),
@@ -377,14 +403,27 @@ fn concat_x<A: AnnDataOp>(
     })
 }
 
-fn concat_axis_arrays<A: AxisArraysOp>(
-    axis_arrays: &[A],
-    key: &str,
-) -> impl Iterator<Item = ArrayData> {
-    let size = axis_arrays[0].get(key).unwrap().shape().unwrap()[1];
-    axis_arrays.iter().map(move |arr| {
-        let arr: ArrayData = arr.get_item(key).unwrap().unwrap();
-        assert_eq!(arr.shape()[1], size, "dimension mismatch for key: {key}");
-        arr
-    })
+/// Checks that all arrays under `key` agree on every axis but the first,
+/// then returns an iterator reading them one by one.
+fn concat_axis_arrays<'a, A: AxisArraysOp>(
+    axis_arrays: &'a [A],
+    key: &'a str,
+) -> Result<impl Iterator<Item = Result<ArrayData>> + 'a> {
+    let shapes: Vec<_> = axis_arrays
+        .iter()
+        .map(|arr| {
+            arr.get(key)
+                .and_then(|elem| elem.shape())
+                .with_context(|| format!("missing array for key: {key}"))
+        })
+        .try_collect()?;
+    ensure!(
+        shapes.iter().map(|s| &s.as_ref()[1..]).all_equal(),
+        "dimension mismatch for key {key}: {}",
+        shapes.iter().join(", ")
+    );
+    Ok(axis_arrays.iter().map(move |arr| {
+        arr.get_item(key)?
+            .with_context(|| format!("missing array for key: {key}"))
+    }))
 }

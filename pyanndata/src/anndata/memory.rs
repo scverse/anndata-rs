@@ -9,7 +9,7 @@ use anndata::{self, ArrayElemOp, ElemCollectionOp, Selectable};
 use anndata::{AnnDataOp, ArrayData, AxisArraysOp, Backend, Data, HasShape};
 use anyhow::{Result, bail};
 use polars::prelude::DataFrame;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::IntoPyDict;
 use pyo3_polars::PyDataFrame;
@@ -490,14 +490,13 @@ impl ElemCollectionOp for ElemCollection<'_> {
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
-        self.0
-            .call_method1("__getitem__", (key,))
-            .ok()
-            .map(|x| {
-                let data: Data = x.extract::<PyData>()?.into();
-                data.try_into().map_err(Into::into)
-            })
-            .transpose()
+        let x = match self.0.call_method1("__getitem__", (key,)) {
+            Ok(x) => x,
+            Err(e) if e.is_instance_of::<PyKeyError>(self.0.py()) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let data: Data = x.extract::<PyData>()?.into();
+        data.try_into().map(Some).map_err(Into::into)
     }
 
     fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()> {

@@ -60,7 +60,7 @@ impl<B: Backend> std::fmt::Display for AnnData<B> {
             "AnnData object with n_obs x n_vars = {} x {} backed at '{}'",
             self.n_obs(),
             self.n_vars(),
-            self.filename().to_str().unwrap(),
+            self.filename().to_string_lossy()
         )?;
         if let Some(obs) = self.obs.lock().as_ref().map(|x| x.get_column_names())
             && !obs.is_empty()
@@ -263,11 +263,13 @@ impl<B: Backend> AnnData<B> {
             adata.set_var(self.read_var()?)?;
         }
 
-        if !self.x().is_none() && saved_fields.contains("X") {
+        if saved_fields.contains("X") {
             if let Some(chunk_size) = chunk_size {
-                adata.set_x_from_iter(self.x().iter::<ArrayData>(chunk_size).map(|x| x.0))?;
-            } else {
-                adata.set_x(self.x().get::<ArrayData>()?.unwrap())?;
+                if !self.x().is_none() {
+                    adata.set_x_from_iter(self.x().iter::<ArrayData>(chunk_size).map(|x| x.0))?;
+                }
+            } else if let Some(x) = self.x().get::<ArrayData>()? {
+                adata.set_x(x)?;
             }
         }
 
