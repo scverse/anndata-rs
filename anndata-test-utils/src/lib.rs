@@ -585,6 +585,14 @@ where
             adata.obsm().get_item_slice::<ArrayData, _>("test", &select).unwrap().unwrap(),
             array_select(&x, select.as_slice())
         );
+
+        // missing trailing axes are fully selected
+        let mut padded = select.clone();
+        padded[1..].fill(SelectInfoElem::full());
+        prop_assert_eq!(
+            adata.obsm().get_item_slice::<ArrayData, _>("test", &select[..1]).unwrap().unwrap(),
+            array_select(&x, padded.as_slice())
+        );
     });
 }
 

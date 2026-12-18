@@ -402,11 +402,20 @@ impl<'a> SelectInfoBounds<'a> {
         S: AsRef<[E]>,
         E: AsRef<SelectInfoElem> + 'a,
     {
+        let select = select.as_ref();
+        // Missing trailing axes are fully selected
+        let full = shape.as_ref().iter().skip(select.len()).map(|&dim| {
+            SelectInfoElemBounds::Slice(SliceBounds {
+                start: 0,
+                end: dim,
+                step: 1,
+            })
+        });
         let res: Vec<_> = select
-            .as_ref()
             .iter()
             .zip(shape.as_ref())
             .map(|(sel, dim)| SelectInfoElemBounds::new(sel.as_ref(), *dim))
+            .chain(full)
             .collect();
         Self {
             input_shape: shape.clone(),
@@ -472,36 +481,13 @@ impl<'a> SelectInfoBounds<'a> {
 
         for c in 0..ncols {
             let n_repeat = shape.as_ref()[(c + 1)..].iter().product();
-            match self.select[c] {
-                SelectInfoElemBounds::Index(x) => {
-                    let mut values = x
-                        .iter()
-                        .flat_map(|x| std::iter::repeat_n(x, n_repeat))
-                        .cycle();
-                    for r in 0..nrows {
-                        result[[r, c]] = *values.next().unwrap();
-                    }
-                }
-                SelectInfoElemBounds::Slice(SliceBounds { start, end, step }) => {
-                    if step > 0 {
-                        let mut values = (start..end)
-                            .step_by(step as usize)
-                            .flat_map(|x| std::iter::repeat_n(x, n_repeat))
-                            .cycle();
-                        for r in 0..nrows {
-                            result[[r, c]] = values.next().unwrap();
-                        }
-                    } else {
-                        let mut values = (start..end)
-                            .step_by(step.unsigned_abs())
-                            .rev()
-                            .flat_map(|x| std::iter::repeat_n(x, n_repeat))
-                            .cycle();
-                        for r in 0..nrows {
-                            result[[r, c]] = values.next().unwrap();
-                        }
-                    }
-                }
+            let values = self.select[c].to_vec();
+            let mut values = values
+                .iter()
+                .flat_map(|&x| std::iter::repeat_n(x, n_repeat))
+                .cycle();
+            for r in 0..nrows {
+                result[[r, c]] = values.next().unwrap();
             }
         }
         Some(result)
@@ -571,38 +557,15 @@ impl<'a> SelectInfoElemBounds<'a> {
 
     /// Converts the selection element into a vector of indices.
     pub fn to_vec(&self) -> Vec<usize> {
-        match self {
-            Self::Index(idx) => idx.to_vec(),
-            Self::Slice(slice) => {
-                if slice.step > 0 {
-                    (slice.start..slice.end)
-                        .step_by(slice.step as usize)
-                        .collect()
-                } else {
-                    (slice.start..slice.end)
-                        .step_by(slice.step.unsigned_abs())
-                        .rev()
-                        .collect()
-                }
-            }
-        }
+        self.iter().collect()
     }
 
     /// Returns an iterator over the indices represented by the selection element.
     pub fn iter(&self) -> Box<dyn ExactSizeIterator<Item = usize> + 'a> {
         match self {
             Self::Index(idx) => Box::new(idx.iter().copied()),
-            Self::Slice(slice) => {
-                if slice.step > 0 {
-                    Box::new((slice.start..slice.end).step_by(slice.step as usize))
-                } else {
-                    Box::new(
-                        (slice.start..slice.end)
-                            .step_by(slice.step.unsigned_abs())
-                            .rev(),
-                    )
-                }
-            }
+            // `index` has ndarray's semantics: a negative step counts back from `end - 1`
+            &Self::Slice(slice) => Box::new((0..slice.len()).map(move |i| slice.index(i))),
         }
     }
 }
