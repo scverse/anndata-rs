@@ -16,6 +16,7 @@ use crate::backend::*;
 use crate::data::{DataType, data_traits::*};
 
 use anyhow::{Result, bail};
+use itertools::Itertools;
 use ndarray::{Array, ArrayD, RemoveAxis};
 use polars::prelude::DataFrame;
 
@@ -77,6 +78,7 @@ impl TryFrom<ArrayData> for DynCsrNonCanonical {
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
         match value {
             ArrayData::CsrNonCanonical(data) => Ok(data),
+            ArrayData::CsrMatrix(data) => DynSparseMatrix::<u64>::try_from(data)?.try_into(),
             _ => bail!(
                 "Cannot convert {:?} to DynCsrNonCanonical",
                 value.data_type()
@@ -281,23 +283,36 @@ impl Selectable for ArrayData {
 impl Stackable for ArrayData {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
-        let item = iter.peek();
-        if item.is_none() {
+        let Some(item) = iter.peek() else {
             bail!("Cannot stack empty iterator");
-        }
-        match item.unwrap() {
+        };
+        match item {
             ArrayData::Array(_) => {
                 DynArray::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
             }
             ArrayData::CsrMatrix(_) => {
-                DynIndSparseMatrix::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
+                // Stack canonical matrices as such until a non-canonical one comes up.
+                let head = DynIndSparseMatrix::vstack(
+                    iter.peeking_take_while(|x| matches!(x, ArrayData::CsrMatrix(_)))
+                        .map(|x| x.try_into().unwrap()),
+                )?;
+                if iter.peek().is_none() {
+                    return Ok(head.into());
+                }
+                std::iter::once(head.into())
+                    .chain(iter)
+                    .map(DynCsrNonCanonical::try_from)
+                    .process_results(|x| DynCsrNonCanonical::vstack(x))?
+                    .map(|x| x.into())
             }
-            ArrayData::CsrNonCanonical(_data) => {
-                DynCsrNonCanonical::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
-            }
-            ArrayData::CscMatrix(_) => {
-                DynIndSparseMatrix::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
-            }
+            ArrayData::CsrNonCanonical(_) => iter
+                .map(DynCsrNonCanonical::try_from)
+                .process_results(|x| DynCsrNonCanonical::vstack(x))?
+                .map(|x| x.into()),
+            ArrayData::CscMatrix(_) => iter
+                .map(DynIndSparseMatrix::try_from)
+                .process_results(|x| DynIndSparseMatrix::vstack(x))?
+                .map(|x| x.into()),
             ArrayData::DataFrame(_) => {
                 <DataFrame as Stackable>::vstack(iter.map(|x| x.try_into().unwrap()))
                     .map(|x| x.into())
@@ -421,11 +436,12 @@ mod tests {
     fn test_arraydata_stackable_vstack_sprs() {
         let csr1: CsMatI<f64, u32, u64> =
             CsMatI::new((2, 3), vec![0, 1, 2], vec![0, 1], vec![1.0, 2.0]);
-        let csr2: CsMatI<f64, u32, u64> = CsMatI::new((1, 3), vec![0, 1], vec![2], vec![3.0]);
+        // a different index type, as when stacking files written by different tools
+        let csr2: CsMatI<f64, i64, u64> = CsMatI::new((1, 3), vec![0, 1], vec![2], vec![3.0]);
         let d1: ArrayData = csr1.into();
         let d2: ArrayData = csr2.into();
 
-        let stacked = ArrayData::vstack(vec![d1, d2].into_iter()).unwrap();
+        let stacked = ArrayData::vstack(vec![d1.clone(), d2].into_iter()).unwrap();
 
         if let ArrayData::CsrMatrix(DynIndSparseMatrix::U32(DynSparseMatrix::F64(m))) = stacked {
             assert_eq!(m.rows(), 3);
@@ -435,6 +451,28 @@ mod tests {
             assert_eq!(m.data(), &[1.0, 2.0, 3.0]);
         } else {
             panic!("Expected CsrMatrix of correct type");
+        }
+
+        // canonical and non-canonical (duplicate entry), in both orders
+        let dup: ArrayData = DynCsrNonCanonical::from(CsrNonCanonical::from_csr_data(
+            1,
+            3,
+            vec![0, 2],
+            vec![1u64, 1],
+            vec![4.0f64, 5.0],
+        ))
+        .into();
+        for (items, indices) in [
+            (vec![d1.clone(), dup.clone()], [0, 1, 1, 1]),
+            (vec![dup, d1], [1, 1, 0, 1]),
+        ] {
+            let ArrayData::CsrNonCanonical(DynCsrNonCanonical::F64(m)) =
+                ArrayData::vstack(items.into_iter()).unwrap()
+            else {
+                panic!("Expected CsrNonCanonical");
+            };
+            assert_eq!((m.nrows(), m.ncols()), (3, 3));
+            assert_eq!(m.col_indices(), &indices);
         }
     }
 }
