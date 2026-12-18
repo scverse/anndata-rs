@@ -54,9 +54,9 @@ impl MMReader {
                 "sorted MatrixMarket reading only supports general real, integer or pattern matrices"
             );
             let pattern = data_type == DataType::Pattern;
-            let (rows, cols, iter) =
-                read_sorted_mm_body_from_bufread::<_, f64>(&mut self.reader, pattern)?;
-            let mut entries = iter.peekable();
+            let (rows, cols, n_entries) = read_mm_size(&mut self.reader)?;
+            let mut entries =
+                read_mm_entries::<_, f64>(&mut self.reader, n_entries, pattern).peekable();
             // One (possibly empty) row per row index, so that empty rows are kept.
             let row_iter = (0..rows).map(move |r| {
                 // errors are taken too, so `try_collect` returns them
@@ -197,48 +197,50 @@ pub(crate) enum SymmetryMode {
     SkewSymmetric,
 }
 
-fn read_sorted_mm_body_from_bufread<R, T>(
-    reader: &mut R,
-    pattern: bool,
-) -> Result<(
-    usize,
-    usize,
-    impl Iterator<Item = Result<(usize, usize, T)>> + '_,
-)>
-where
-    R: io::BufRead,
-    T: Copy + std::str::FromStr + num::One,
-{
+/// Reads the size line after the header: `(rows, cols, number of entries)`.
+fn read_mm_size<R: io::BufRead>(reader: &mut R) -> Result<(usize, usize, usize)> {
     // MatrixMarket format specifies lines of at most 1024 chars
     let mut line = String::with_capacity(1024);
 
     // The header is followed by any number of comment or empty lines, skip
-    'header: loop {
+    loop {
         line.clear();
-        let len = reader.read_line(&mut line)?;
-        if len == 0 || line.starts_with('%') {
-            continue 'header;
+        if reader.read_line(&mut line)? == 0 {
+            anyhow::bail!(BadMatrixMarketFile);
         }
-        break;
+        if !line.starts_with('%') && line.split_whitespace().next().is_some() {
+            break;
+        }
     }
     // read shape and number of entries
     // this is a line like:
     // rows cols entries
     // with arbitrary amounts of whitespace
-    let (rows, cols, entries) = {
-        let mut infos = line
-            .split_whitespace()
-            .filter_map(|s| s.parse::<usize>().ok());
-        let rows = infos.next().ok_or(BadMatrixMarketFile)?;
-        let cols = infos.next().ok_or(BadMatrixMarketFile)?;
-        let entries = infos.next().ok_or(BadMatrixMarketFile)?;
-        if infos.next().is_some() {
-            anyhow::bail!(BadMatrixMarketFile);
-        }
-        (rows, cols, entries)
-    };
+    let mut infos = line
+        .split_whitespace()
+        .filter_map(|s| s.parse::<usize>().ok());
+    let rows = infos.next().ok_or(BadMatrixMarketFile)?;
+    let cols = infos.next().ok_or(BadMatrixMarketFile)?;
+    let entries = infos.next().ok_or(BadMatrixMarketFile)?;
+    if infos.next().is_some() {
+        anyhow::bail!(BadMatrixMarketFile);
+    }
+    Ok((rows, cols, entries))
+}
+
+/// Lazily reads `entries` entries as 0-based `(row, col, value)`.
+fn read_mm_entries<R, T>(
+    reader: &mut R,
+    entries: usize,
+    pattern: bool,
+) -> impl Iterator<Item = Result<(usize, usize, T)>> + '_
+where
+    R: io::BufRead,
+    T: Copy + std::str::FromStr + num::One,
+{
+    let mut line = String::with_capacity(1024);
     // one non-zero entry per non-empty line
-    let iter = std::iter::repeat_with(move || {
+    std::iter::repeat_with(move || {
         // skip empty lines (no comment line should appear)
         'empty_lines: loop {
             line.clear();
@@ -274,8 +276,7 @@ where
         }
         Ok((row, col, val))
     })
-    .take(entries);
-    Ok((rows, cols, iter))
+    .take(entries)
 }
 
 fn read_matrix_market_from_bufread<R>(reader: &mut R) -> Result<ArrayData, IoError>
