@@ -32,3 +32,12 @@ debug = "line-tables-only"
 debug = false
 # inlining drops most of the ~1.4M monomorphized polars symbols that made the dev .so ~1 GB
 opt-level = 1
+
+# Read the Docs: autodoc only needs an importable module, and optimizing dependencies
+# makes the build exceed RTD’s 15 min timeout
+[profile.docs]
+inherits = "dev"
+debug = false
+
+[profile.docs.package."*"]
+opt-level = 0
