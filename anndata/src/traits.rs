@@ -923,6 +923,10 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
 }
 
 /// Trait for operations on element collections.
+#[expect(
+    clippy::unwrap_used,
+    reason = "iterator items can’t carry errors yet, see #84"
+)]
 pub trait ElemCollectionOp {
     /// Returns the keys of the collection.
     fn keys(&self) -> Vec<String>;
@@ -966,6 +970,10 @@ pub trait ElemCollectionOp {
 }
 
 /// Trait for accessing arrays with multiple axes.
+#[expect(
+    clippy::unwrap_used,
+    reason = "iterator items can’t carry errors yet, see #84"
+)]
 pub trait AxisArraysOp {
     type ArrayElem: ArrayElemOp;
 

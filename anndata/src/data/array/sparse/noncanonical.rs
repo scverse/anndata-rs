@@ -634,6 +634,10 @@ impl<N, I: sprs::SpIndex + ToPrimitive> From<&CsrNonCanonical<N, I>> for TriMatI
 where
     N: Clone,
 {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`From` can’t fail, should become `TryFrom`, see #84"
+    )]
     fn from(csr: &CsrNonCanonical<N, I>) -> Self {
         let mut coo = TriMatI::new((csr.num_rows, csr.num_cols));
         for row in 0..csr.num_rows {

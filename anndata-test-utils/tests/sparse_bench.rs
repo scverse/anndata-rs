@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, reason = "test support code")]
 //! Manual benchmarks for sparse full reads.
 //!
 //! Run with:

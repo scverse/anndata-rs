@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, reason = "test support code")]
 //! Manual benchmark for h5ad write/read throughput at both compression settings.
 //!
 //! Run with:

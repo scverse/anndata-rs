@@ -107,6 +107,10 @@ impl<'py> PyAnnData<'py> {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "`AnnDataOp` getters can’t fail yet, see #84"
+)]
 impl<'py> AnnDataOp for PyAnnData<'py> {
     type X = ArrayElem<'py>;
     type ElemCollectionRef<'a>
@@ -405,6 +409,10 @@ where
 {
     type Item = (D, usize, usize);
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "iterator items can’t carry errors yet, see #84"
+    )]
     fn next(&mut self) -> Option<Self::Item> {
         if self.current_row >= self.total_rows {
             None
@@ -437,6 +445,7 @@ where
 pub struct ElemCollection<'a>(Bound<'a, PyAny>);
 
 impl ElemCollectionOp for ElemCollection<'_> {
+    #[expect(clippy::unwrap_used, reason = "`keys` can’t fail yet, see #84")]
     fn keys(&self) -> Vec<String> {
         self.0
             .call_method0("keys")
@@ -488,6 +497,7 @@ pub struct AxisArrays<'a> {
 impl<'py> AxisArraysOp for AxisArrays<'py> {
     type ArrayElem = ArrayElem<'py>;
 
+    #[expect(clippy::unwrap_used, reason = "`keys` can’t fail yet, see #84")]
     fn keys(&self) -> Vec<String> {
         self.arrays
             .call_method0("keys")
@@ -642,6 +652,10 @@ impl ArrayElemOp for ArrayElem<'_> {
         }
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`ArrayElemOp::iter` can’t fail yet, see #84"
+    )]
     fn iter<D>(&self, chunk_size: usize) -> Self::ArrayIter<D>
     where
         D: TryFrom<ArrayData>,

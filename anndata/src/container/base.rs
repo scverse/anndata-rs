@@ -991,6 +991,10 @@ where
 {
     type Item = (D, usize, usize);
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "iterator items can’t carry errors yet, see #84"
+    )]
     fn next(&mut self) -> Option<Self::Item> {
         if self.current_position >= self.num_items {
             if self.current_position == 0 {
@@ -1054,6 +1058,10 @@ where
 {
     type Item = (D, usize, usize);
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "iterator items can’t carry errors yet, see #84"
+    )]
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(mat) = self.arrays.get_mut(self.current_array) {
             if let Some((data, start, stop)) = mat.next() {

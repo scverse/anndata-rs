@@ -447,6 +447,10 @@ where
 impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
     Selectable for CsMatI<N, T, u64>
 {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`Selectable::select` can’t fail yet, see #84"
+    )]
     fn select<S>(&self, info: &[S]) -> Self
     where
         S: AsRef<crate::data::SelectInfoElem>,

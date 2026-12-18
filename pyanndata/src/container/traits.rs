@@ -147,6 +147,10 @@ impl<B: Backend + 'static> ArrayElemTrait for StackedArrayElem<B> {
         format!("{self}")
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`ArrayElemTrait::shape` can’t fail yet, see #84"
+    )]
     fn shape(&self) -> Vec<usize> {
         self.deref().shape().as_ref().unwrap().as_ref().to_vec()
     }

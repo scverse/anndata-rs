@@ -128,6 +128,10 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
 /// - offset: offsets (indptr)
 /// - indices: minor indices
 /// - data: values in the matrix
+#[expect(
+    clippy::unwrap_used,
+    reason = "called from `Selectable::select`, which can’t fail yet, see #84"
+)]
 pub(crate) fn cs_major_minor_index<I1, I2, Ix, Iptr, T>(
     major_idx: I1,
     minor_idx: I2,
@@ -210,6 +214,10 @@ where
 /// indices.
 ///
 /// Here `major/minor` is `row/col` for CSR and `col/row` for CSC.
+#[expect(
+    clippy::unwrap_used,
+    reason = "major offsets are counts of `usize` indices"
+)]
 pub(crate) fn coo_to_unsorted_cs<Ix, Iptr, T: Clone>(
     major_offsets: &mut [Iptr],
     cs_minor_idx: &mut [Ix],
