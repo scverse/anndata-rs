@@ -6,29 +6,100 @@ pub use backed::AnnData;
 pub use dataset::AnnDataSet;
 pub use memory::PyAnnData;
 
+use crate::data::to_select_elem;
 use anndata;
-use anndata::Backend;
 use anndata::concat::JoinType;
+use anndata::data::{DataFrameIndex, SelectInfoElem};
+use anndata::{ArrayData, ArrayElemOp, AxisArraysOp, Backend, Data, ElemCollectionOp};
 use anndata_hdf5::H5;
-use anyhow::Result;
+use anyhow::{Result, bail};
+use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Deref,
     path::{Path, PathBuf},
 };
 
-pub(crate) fn get_backend<P: AsRef<Path>>(filename: P, backend: Option<&str>) -> &str {
-    if let Some(backend) = backend {
-        backend
-    } else if let Some(ext) = filename.as_ref().extension() {
-        match ext.to_str().unwrap() {
-            "h5ad" | "h5" | "h5ads" => H5::NAME,
-            _ => H5::NAME,
+pub(crate) fn get_backend<P: AsRef<Path>>(_filename: P, backend: Option<&str>) -> &str {
+    // HDF5 is the only supported backend for now, whatever the file extension.
+    backend.unwrap_or(H5::NAME)
+}
+
+/// Extract an iterable of strings.
+pub(crate) fn extract_strings(ob: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    ob.try_iter()?.map(|x| x?.extract()).collect()
+}
+
+/// Parse the `partial` argument: a field name or an iterable of field names.
+pub(crate) fn parse_partial(
+    partial: Option<Bound<'_, PyAny>>,
+) -> PyResult<Option<HashSet<String>>> {
+    partial
+        .map(|p| match p.extract::<String>() {
+            Ok(field) => Ok(HashSet::from([field])),
+            Err(_) => Ok(extract_strings(&p)?.into_iter().collect()),
+        })
+        .transpose()
+}
+
+/// Select by names from `index` if `ix` is an iterable of strings, else by position, slice or mask.
+pub(crate) fn select_by_names(
+    ix: &Bound<'_, PyAny>,
+    index: impl FnOnce() -> DataFrameIndex,
+    n: usize,
+) -> PyResult<SelectInfoElem> {
+    let Ok(names) = extract_strings(ix) else {
+        return to_select_elem(ix, n);
+    };
+    let index = index();
+    names
+        .iter()
+        .map(|name| {
+            index
+                .get_index(name)
+                .ok_or_else(|| PyKeyError::new_err(format!("unknown name: {name}")))
+        })
+        .collect::<PyResult<Vec<_>>>()
+        .map(Into::into)
+}
+
+/// Copy all items of an element collection.
+pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -> Result<()> {
+    for key in src.keys() {
+        if let Some(data) = src.get_item::<Data>(&key)? {
+            dst.add(&key, data)?;
         }
-    } else {
-        H5::NAME
     }
+    Ok(())
+}
+
+/// Copy all arrays, selecting `select[i]` (if given) along axis `i`.
+pub(crate) fn copy_axis_arrays(
+    src: impl AxisArraysOp,
+    dst: impl AxisArraysOp,
+    select: [Option<&SelectInfoElem>; 2],
+) -> Result<()> {
+    for key in src.keys() {
+        let data = if select.iter().all(Option::is_none) {
+            src.get_item::<ArrayData>(&key)?
+        } else {
+            let Some(shape) = src.get(&key).and_then(|elem| elem.shape()) else {
+                continue;
+            };
+            let mut full = vec![SelectInfoElem::full(); shape.ndim()];
+            for (axis, s) in full.iter_mut().zip(select) {
+                if let Some(s) = s {
+                    *axis = s.clone();
+                }
+            }
+            src.get_item_slice::<ArrayData, _>(&key, full)?
+        };
+        if let Some(data) = data {
+            dst.add(&key, data)?;
+        }
+    }
+    Ok(())
 }
 
 /// Read `.h5ad`-formatted hdf5 file.
@@ -58,8 +129,7 @@ pub fn read<'py>(
     let adata = match backed {
         Some(m) => {
             let backend = get_backend(&filename, backend);
-            AnnData::new_from(filename, m, backend)
-                .unwrap()
+            AnnData::new_from(filename, m, backend)?
                 .into_pyobject(py)?
                 .into_any()
         }
@@ -120,7 +190,7 @@ pub fn concat<'py>(
     let join = match join {
         "inner" => JoinType::Inner,
         "outer" => JoinType::Outer,
-        _ => panic!("Unknown join type"),
+        _ => bail!("Unknown join type: {join}"),
     };
 
     enum T<'a> {
@@ -136,7 +206,7 @@ pub fn concat<'py>(
                 let adata = anndata::AnnData::<H5>::new(file)?;
                 T::H5(adata)
             }
-            backend => todo!("Backend {} is not supported", backend),
+            backend => bail!("Backend {backend} is not supported yet"),
         }
     } else {
         T::Py(PyAnnData::new(py)?)
@@ -148,8 +218,8 @@ pub fn concat<'py>(
                 H5::NAME => {
                     let adatas = adatas
                         .into_iter()
-                        .map(|x| x.extract::<AnnData>(py).unwrap())
-                        .collect::<Vec<_>>();
+                        .map(|x| x.extract::<AnnData>(py).map_err(PyErr::from))
+                        .collect::<PyResult<Vec<_>>>()?;
                     let adatas: Vec<_> = adatas.iter().map(|x| x.inner_ref::<H5>()).collect();
                     let adatas: Vec<_> = adatas.iter().map(|x| x.deref()).collect();
                     match &out {
@@ -157,13 +227,13 @@ pub fn concat<'py>(
                         T::Py(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
                     }
                 }
-                _ => todo!(),
+                backend => bail!("Backend {backend} is not supported yet"),
             }
         } else {
             let adatas = adatas
                 .into_iter()
-                .map(|x| x.extract::<PyAnnData>(py).unwrap())
-                .collect::<Vec<_>>();
+                .map(|x| x.extract::<PyAnnData>(py))
+                .collect::<PyResult<Vec<_>>>()?;
             match &out {
                 T::H5(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
                 T::Py(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
@@ -227,7 +297,7 @@ pub fn read_mtx<'py>(
                 reader.finish(&adata)?;
                 Ok(AnnData::from(adata).into_pyobject(py)?.into_any())
             }
-            backend => todo!("Backend {} is not supported", backend),
+            backend => bail!("Backend {backend} is not supported yet"),
         }
     } else {
         let adata = PyAnnData::new(py)?;
@@ -282,11 +352,11 @@ pub fn read_dataset(
             let file = match mode {
                 "r" => H5::open(filename)?,
                 "r+" => H5::open_rw(filename)?,
-                _ => panic!("Unkown mode"),
+                _ => bail!("Unknown mode: {mode}"),
             };
             Ok(anndata::AnnDataSet::<H5>::open(file, adata_files_update)?.into())
         }
-        _ => todo!(),
+        backend => bail!("Backend {backend} is not supported yet"),
     }
 }
 

@@ -9,7 +9,9 @@ use crate::data::{
 };
 use crate::macros::arith;
 
-use anyhow::{Result, bail, ensure};
+use crate::data::data_traits::peek_scalar_type;
+use anyhow::{Context, Result, bail, ensure};
+use itertools::Itertools;
 use ndarray::{ArrayD, Ix1};
 use num::ToPrimitive;
 use sprs::{CsMatI, TriMatI};
@@ -150,15 +152,11 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Selecta
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> Stackable for DynCsrNonCanonical<I> {
     fn vstack<I2: Iterator<Item = Self>>(iter: I2) -> Result<Self> {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .unwrap()
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                CsrNonCanonical::<$ty, I>::vstack(iter.map(|x| x.try_into().unwrap()))
+                iter.map(TryInto::try_into)
+                    .process_results(|x| CsrNonCanonical::<$ty, I>::vstack(x))?
                     .map(Into::into)
             };
         }
@@ -498,7 +496,10 @@ impl<N: Clone, I: sprs::SpIndex> HasShape for CsrNonCanonical<N, I> {
 
 impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonical<N, I> {
     fn sum(&self) -> f64 {
-        self.values.iter().map(|x| x.to_f64().unwrap()).sum()
+        self.values
+            .iter()
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
+            .sum()
     }
 
     fn sum_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
@@ -511,7 +512,13 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
                     .iter()
                     .zip(&self.values[start..end])
                 {
-                    col_sums[col.to_usize().unwrap()] += val.to_f64().unwrap();
+                    let col_sum = col
+                        .to_usize()
+                        .and_then(|col| col_sums.get_mut(col))
+                        .context("column index out of bounds")?;
+                    *col_sum += val
+                        .to_f64()
+                        .expect("primitive numbers always convert to f64");
                 }
             }
             Ok(ndarray::Array1::from_vec(col_sums).into_dyn())
@@ -522,7 +529,7 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
                     let end = self.offsets[row + 1] as usize;
                     self.values[start..end]
                         .iter()
-                        .map(|x| x.to_f64().unwrap())
+                        .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
                         .sum()
                 })
                 .collect();
@@ -535,14 +542,14 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
     fn min(&self) -> f64 {
         self.values
             .iter()
-            .map(|x| x.to_f64().unwrap())
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
             .fold(f64::INFINITY, f64::min)
     }
 
     fn max(&self) -> f64 {
         self.values
             .iter()
-            .map(|x| x.to_f64().unwrap())
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
             .fold(f64::NEG_INFINITY, f64::max)
     }
 }
@@ -627,6 +634,10 @@ impl<N, I: sprs::SpIndex + ToPrimitive> From<&CsrNonCanonical<N, I>> for TriMatI
 where
     N: Clone,
 {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`From` can’t fail, should become `TryFrom`, see #84"
+    )]
     fn from(csr: &CsrNonCanonical<N, I>) -> Self {
         let mut coo = TriMatI::new((csr.num_rows, csr.num_cols));
         for row in 0..csr.num_rows {

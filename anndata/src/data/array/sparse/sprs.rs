@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, bail};
+use itertools::Itertools;
 use ndarray::Ix1;
 use num::ToPrimitive;
 use rayon::prelude::*;
@@ -267,7 +268,7 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
     );
     assert_eq!(indptr[0], 0, "indptr must start at 0");
     assert_eq!(
-        *indptr.last().unwrap() as usize,
+        *indptr.last().expect("indptr length was checked") as usize,
         indices.len(),
         "indptr must end at nnz"
     );
@@ -276,7 +277,7 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
         assert!(start <= end, "indptr must be non-decreasing");
         let mut prev: Option<usize> = None;
         for idx in &indices[start..end] {
-            let idx = idx.to_usize().unwrap();
+            let idx = idx.to_usize().expect("validated indices fit into usize");
             assert!(idx < minor_dim, "minor index out of bounds");
             if let Some(p) = prev {
                 assert!(p < idx, "minor indices must be strictly increasing");
@@ -345,12 +346,12 @@ where
             let slot = major_bounds.index(i);
             let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
             let run = &indices[start..end];
-            let from = start + run.partition_point(|x| x.to_usize().unwrap() < lo);
-            let to = start + run.partition_point(|x| x.to_usize().unwrap() < hi);
+            let from = start + run.partition_point(|x| x.index() < lo);
+            let to = start + run.partition_point(|x| x.index() < hi);
             new_indices.extend(
                 indices[from..to]
                     .iter()
-                    .map(|x| -> T { SpIndex::from_usize(x.to_usize().unwrap() - lo) }),
+                    .map(|x| -> T { SpIndex::from_usize(x.index() - lo) }),
             );
             new_data.extend_from_slice(&data[from..to]);
             new_indptr.push(new_indices.len() as u64);
@@ -375,7 +376,7 @@ where
                     let slot = major_bounds.index(i);
                     let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
                     for j in start..end {
-                        let pos = table[indices[j].to_usize().unwrap()];
+                        let pos = table[indices[j].index()];
                         if pos != NOT_SELECTED {
                             new_indices.push(SpIndex::from_usize(pos as usize));
                             new_data.push(data[j].clone());
@@ -390,7 +391,7 @@ where
                     let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
                     workspace.clear();
                     for j in start..end {
-                        let pos = table[indices[j].to_usize().unwrap()];
+                        let pos = table[indices[j].index()];
                         if pos != NOT_SELECTED {
                             workspace.push((pos, data[j].clone()));
                         }
@@ -411,7 +412,7 @@ where
                 let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
                 if is_monotonic {
                     for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].to_usize().unwrap()) {
+                        if let Some(positions) = map.get(&indices[j].index()) {
                             for &pos in positions {
                                 new_indices.push(SpIndex::from_usize(pos));
                                 new_data.push(data[j].clone());
@@ -421,7 +422,7 @@ where
                 } else {
                     workspace.clear();
                     for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].to_usize().unwrap()) {
+                        if let Some(positions) = map.get(&indices[j].index()) {
                             for &pos in positions {
                                 workspace.push((pos, data[j].clone()));
                             }
@@ -446,6 +447,10 @@ where
 impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
     Selectable for CsMatI<N, T, u64>
 {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "`Selectable::select` can’t fail yet, see #84"
+    )]
     fn select<S>(&self, info: &[S]) -> Self
     where
         S: AsRef<crate::data::SelectInfoElem>,
@@ -530,7 +535,9 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
             new_rows += m.rows();
 
             let indptr = m.indptr();
-            let indptr_slice = indptr.as_slice().unwrap();
+            let indptr_slice = indptr
+                .as_slice()
+                .context("vstack can only handle contiguous indptr")?;
             new_indptr.reserve(indptr_slice.len().saturating_sub(1));
             new_indices.reserve(m.nnz());
             new_data.reserve(m.nnz());
@@ -564,7 +571,9 @@ impl<N: BackendData, T: BackendData + SpIndex> Writable for CsMatI<N, T, u64> {
 
         write_indptr_indices::<B, _>(
             &group,
-            self.indptr().as_slice().unwrap(),
+            self.indptr()
+                .as_slice()
+                .context("can only write contiguous indptr")?,
             self.indices(),
             self.rows().max(self.cols()),
         )?;
@@ -613,8 +622,8 @@ fn write_as<B: Backend, I: BackendData + SpIndex, J: BackendData + num::FromPrim
         let start = i * block;
         let chunk: Vec<J> = chunk
             .iter()
-            .map(|x| J::from_usize(x.index()).expect("checked by caller"))
-            .collect();
+            .map(|x| J::from_usize(x.index()).context("index does not fit into the narrowed dtype"))
+            .try_collect()?;
         let selection = [SelectInfoElem::from(start..start + chunk.len())];
         dataset.write_array_slice(ndarray::Array1::from(chunk).into(), &selection)?;
     }
@@ -778,7 +787,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                                 &[SelectInfoElem::from(start..end + 1)],
                             )?;
                             let nnz_start = indptr[0] as usize;
-                            let nnz_end = *indptr.last().unwrap() as usize;
+                            let nnz_end = *indptr.last().context("empty indptr")? as usize;
                             let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
                             let (data, indices) = rayon::join(
                                 || {
@@ -854,7 +863,10 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
     crate::data::data_traits::ArrayArithmetic for CsMatI<N, T, u64>
 {
     fn sum(&self) -> f64 {
-        self.data().iter().map(|x| x.to_f64().unwrap()).sum()
+        self.data()
+            .iter()
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
+            .sum()
     }
 
     fn sum_axis(&self, axis: usize) -> anyhow::Result<ndarray::ArrayD<f64>> {
@@ -866,7 +878,9 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
         let mut sums = vec![0.0; if axis == 0 { self.cols() } else { self.rows() }];
         for (i, lane) in self.outer_iterator().enumerate() {
             for (j, val) in lane.iter() {
-                sums[if by_outer { i } else { j }] += val.to_f64().unwrap();
+                sums[if by_outer { i } else { j }] += val
+                    .to_f64()
+                    .expect("primitive numbers always convert to f64");
             }
         }
         Ok(ndarray::Array1::from_vec(sums).into_dyn())
@@ -875,14 +889,14 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
     fn min(&self) -> f64 {
         self.data()
             .iter()
-            .map(|x| x.to_f64().unwrap())
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
             .fold(f64::INFINITY, f64::min)
     }
 
     fn max(&self) -> f64 {
         self.data()
             .iter()
-            .map(|x| x.to_f64().unwrap())
+            .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
             .fold(f64::NEG_INFINITY, f64::max)
     }
 }

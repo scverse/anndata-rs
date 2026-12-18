@@ -260,6 +260,7 @@ impl Indexable for ArrayData {
     fn get(&self, index: &[usize]) -> Option<DynScalar> {
         match self {
             ArrayData::Array(data) => data.get(index),
+            ArrayData::CsrMatrix(data) => data.get(index),
             _ => todo!(),
         }
     }
@@ -287,14 +288,18 @@ impl Stackable for ArrayData {
             bail!("Cannot stack empty iterator");
         };
         match item {
-            ArrayData::Array(_) => {
-                DynArray::vstack(iter.map(|x| x.try_into().unwrap())).map(|x| x.into())
-            }
+            ArrayData::Array(_) => iter
+                .map(DynArray::try_from)
+                .process_results(|x| DynArray::vstack(x))?
+                .map(|x| x.into()),
             ArrayData::CsrMatrix(_) => {
                 // Stack canonical matrices as such until a non-canonical one comes up.
                 let head = DynIndSparseMatrix::vstack(
                     iter.peeking_take_while(|x| matches!(x, ArrayData::CsrMatrix(_)))
-                        .map(|x| x.try_into().unwrap()),
+                        .filter_map(|x| match x {
+                            ArrayData::CsrMatrix(x) => Some(x),
+                            _ => None,
+                        }),
                 )?;
                 if iter.peek().is_none() {
                     return Ok(head.into());
@@ -313,10 +318,10 @@ impl Stackable for ArrayData {
                 .map(DynIndSparseMatrix::try_from)
                 .process_results(|x| DynIndSparseMatrix::vstack(x))?
                 .map(|x| x.into()),
-            ArrayData::DataFrame(_) => {
-                <DataFrame as Stackable>::vstack(iter.map(|x| x.try_into().unwrap()))
-                    .map(|x| x.into())
-            }
+            ArrayData::DataFrame(_) => iter
+                .map(DataFrame::try_from)
+                .process_results(|x| <DataFrame as Stackable>::vstack(x))?
+                .map(|x| x.into()),
         }
     }
 }

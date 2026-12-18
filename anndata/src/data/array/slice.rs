@@ -479,15 +479,15 @@ impl<'a> SelectInfoBounds<'a> {
 
         let mut result: Array2<usize> = Array2::zeros((nrows, ncols));
 
-        for c in 0..ncols {
+        for (c, (select, mut column)) in self.select.iter().zip(result.columns_mut()).enumerate() {
             let n_repeat = shape.as_ref()[(c + 1)..].iter().product();
-            let values = self.select[c].to_vec();
-            let mut values = values
+            let values = select.to_vec();
+            let values = values
                 .iter()
                 .flat_map(|&x| std::iter::repeat_n(x, n_repeat))
                 .cycle();
-            for r in 0..nrows {
-                result[[r, c]] = values.next().unwrap();
+            for (r, v) in column.iter_mut().zip(values) {
+                *r = v;
             }
         }
         Some(result)
@@ -595,7 +595,8 @@ impl SliceBounds {
     pub(crate) fn new(slice: &Slice, bound: usize) -> Self {
         fn convert(x: isize, d: usize) -> usize {
             if x < 0 {
-                d.checked_add_signed(x).unwrap()
+                // Like Python, negative indices before the start clamp to 0.
+                d.saturating_add_signed(x)
             } else {
                 x as usize
             }
@@ -616,7 +617,9 @@ impl SliceBounds {
         if self.step > 0 {
             self.start + i * self.step as usize
         } else {
-            self.end.checked_sub(1 + i * (-self.step) as usize).unwrap()
+            self.end
+                .checked_sub(1 + i * (-self.step) as usize)
+                .expect("index is within the slice length")
         }
     }
 }

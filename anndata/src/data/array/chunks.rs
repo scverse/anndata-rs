@@ -1,13 +1,13 @@
 use crate::backend::{AttributeOp, Backend, BackendData, DataContainer, GroupOp, ScalarType};
-use crate::data::{ArrayData, Element, array::DynArray, array::utils::ExtendableDataset};
+use crate::data::{ArrayData, array::DynArray, array::utils::ExtendableDataset};
 use crate::{ArrayElem, Selectable};
 
 use super::{CsrNonCanonical, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMatrix};
 use crate::backend::get_default_write_config;
+use crate::data::data_traits::peek_scalar_type;
 use anyhow::{Context, Result, bail};
 use itertools::Itertools;
 use ndarray::{Array, Array1, ArrayD, ArrayView1, RemoveAxis};
-use num::ToPrimitive;
 use sprs::{CsMatI, SpIndex};
 
 pub enum MatrixBuilder<B: Backend> {
@@ -83,29 +83,21 @@ impl<B: Backend> CsrMatrixBuilder<B> {
             ArrayData: From<Array1<V>>,
         {
             let c = mat.cols();
-            if builder.num_cols.is_none() {
-                builder.num_cols = Some(c);
-            }
-            if builder.num_cols.unwrap() == c {
+            if *builder.num_cols.get_or_insert(c) == c {
                 builder.num_rows += mat.rows();
                 let (indptr, indices, data) = mat.into_raw_storage();
 
-                builder.indptr.extend(
-                    indptr[..indptr.len() - 1]
-                        .iter()
-                        .map(|x| (x + builder.nnz).to_i64().unwrap()),
-                );
+                for &x in &indptr[..indptr.len() - 1] {
+                    builder.indptr.push(i64::try_from(x + builder.nnz)?);
+                }
                 builder.nnz += *indptr.last().unwrap_or(&0);
 
                 builder.data.add(Array::from_vec(data).into())?;
-                builder.indices.extend(
-                    0,
-                    indices
-                        .iter()
-                        .map(|x| x.to_i64().unwrap())
-                        .collect::<Array1<_>>()
-                        .view(),
-                )?;
+                let indices: Array1<i64> = indices
+                    .iter()
+                    .map(|x| x.to_i64().context("sparse index does not fit into i64"))
+                    .try_collect()?;
+                builder.indices.extend(0, indices.view())?;
 
                 Ok(())
             } else {
@@ -132,7 +124,7 @@ impl<B: Backend> CsrMatrixBuilder<B> {
     fn finish(mut self) -> Result<DataContainer<B>> {
         self.indices.finish()?;
         self.data.finish()?;
-        self.indptr.push(self.nnz.to_i64().unwrap());
+        self.indptr.push(i64::try_from(self.nnz)?);
         self.group
             .new_array_dataset("indptr", self.indptr.into(), get_default_write_config())?;
         self.group.new_attr(
@@ -217,9 +209,9 @@ impl ArrayChunk for ArrayData {
     {
         let mut iter = iter.peekable();
         match iter.peek().context("input iterator is empty")? {
-            ArrayData::Array(_) => {
-                DynArray::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
-            }
+            ArrayData::Array(_) => iter
+                .map(TryInto::try_into)
+                .process_results(|x| DynArray::write_by_chunk(x, location, name))?,
             // Chunks of one file can be canonical or not, and both are written the same way.
             ArrayData::CsrMatrix(_) | ArrayData::CsrNonCanonical(_) => iter
                 .map(DynCsrNonCanonical::try_from)
@@ -227,7 +219,7 @@ impl ArrayChunk for ArrayData {
             ArrayData::CscMatrix(_) => iter
                 .map(DynIndSparseMatrix::try_from)
                 .process_results(|x| DynIndSparseMatrix::write_by_chunk(x, location, name))?,
-            ArrayData::DataFrame(_) => todo!(),
+            ArrayData::DataFrame(_) => bail!("writing DataFrame chunks is not supported yet"),
         }
     }
 }
@@ -240,15 +232,11 @@ impl ArrayChunk for DynArray {
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .context("input iterator is empty")?
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                ArrayD::<$ty>::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
+                iter.map(TryInto::try_into)
+                    .process_results(|x| ArrayD::<$ty>::write_by_chunk(x, location, name))?
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)
@@ -265,7 +253,7 @@ impl<D: RemoveAxis, T: BackendData> ArrayChunk for Array<T, D> {
         let mut iter = iter.peekable();
         let chunk_size = iter
             .peek()
-            .unwrap()
+            .context("input iterator is empty")?
             .shape()
             .iter()
             .map(|&x| x.min(1000))
@@ -295,19 +283,12 @@ impl ArrayChunk for DynCsrNonCanonical {
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .context("input iterator is empty")?
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                CsrNonCanonical::<$ty>::write_by_chunk(
-                    iter.map(|x| x.try_into().unwrap()),
-                    location,
-                    name,
-                )
+                iter.map(TryInto::try_into).process_results(|x| {
+                    CsrNonCanonical::<$ty>::write_by_chunk(x, location, name)
+                })?
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)
@@ -353,19 +334,11 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> ArrayChunk
         G: GroupOp<B>,
     {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .context("input iterator is empty")?
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                CsMatI::<$ty, T, u64>::write_by_chunk(
-                    iter.map(|x| x.try_into().unwrap()),
-                    location,
-                    name,
-                )
+                iter.map(TryInto::try_into)
+                    .process_results(|x| CsMatI::<$ty, T, u64>::write_by_chunk(x, location, name))?
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)
@@ -458,24 +431,24 @@ impl<B: Backend, N: BackendData> CompressedWriter<B, N> {
         }
         self.num_outer += outer;
         self.workspace.clear();
-        self.workspace.extend(
-            indptr[..indptr.len() - 1]
-                .iter()
-                .map(|&x| (x + self.nnz).to_i64().unwrap()),
-        );
+        for &x in &indptr[..indptr.len() - 1] {
+            self.workspace.push(i64::try_from(x + self.nnz)?);
+        }
         self.indptr.extend(0, ArrayView1::from(&self.workspace))?;
         self.nnz += indptr.last().copied().unwrap_or(0);
         self.data.extend(0, ArrayView1::from(data))?;
         self.workspace.clear();
-        self.workspace
-            .extend(indices.iter().map(|x| x.index().to_i64().unwrap()));
+        for x in indices {
+            self.workspace
+                .push(x.to_i64().context("sparse index does not fit into i64")?);
+        }
         self.indices.extend(0, ArrayView1::from(&self.workspace))?;
         Ok(())
     }
 
     fn finish(mut self) -> Result<DataContainer<B>> {
         self.indptr
-            .extend(0, ArrayView1::from(&[self.nnz.to_i64().unwrap()]))?;
+            .extend(0, ArrayView1::from(&[i64::try_from(self.nnz)?]))?;
         self.indptr.finish()?;
         self.indices.finish()?;
         self.data.finish()?;

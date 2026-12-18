@@ -197,14 +197,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
     }
 
     pub fn data(&mut self) -> Result<&DataFrame> {
-        match self.element {
-            Some(ref df) => Ok(df),
-            None => {
-                let df = DataFrame::read(&self.container)?;
-                self.element = Some(df);
-                Ok(self.element.as_ref().unwrap())
-            }
-        }
+        let df = match self.element.take() {
+            Some(df) => df,
+            None => DataFrame::read(&self.container)?,
+        };
+        Ok(self.element.insert(df))
     }
 
     pub fn select<S>(&mut self, selection: &[S]) -> Result<DataFrame>
@@ -647,27 +644,11 @@ impl<B: Backend> StackedDataFrame<B> {
     }
 
     pub fn data(&self) -> Result<DataFrame> {
-        let names = &self.column_names;
-        let df = self
-            .elems
+        let columns = self.column_names.iter().map(String::as_str);
+        self.elems
             .iter()
-            .map(|x| {
-                let mut x = x.inner();
-                let df = x.data().unwrap();
-                names
-                    .iter()
-                    .map(|i| df[i.as_str()].clone())
-                    .collect::<Vec<_>>()
-            })
-            .reduce(|mut acc, next| {
-                acc.iter_mut().zip(next).for_each(|(a, b)| {
-                    a.append(&b).unwrap();
-                });
-                acc
-            })
-            .map(|columns| DataFrame::new_infer_height(columns).unwrap())
-            .unwrap_or(DataFrame::empty());
-        Ok(df)
+            .map(|elem| anyhow::Ok(elem.inner().data()?.select(columns.clone())?))
+            .process_results(|dfs| <DataFrame as Stackable>::vstack(dfs))?
     }
 
     pub fn select<S>(&self, selection: &[S]) -> Result<DataFrame>
@@ -686,10 +667,10 @@ impl<B: Backend> StackedDataFrame<B> {
                         .collect();
                     el.lock()
                         .as_mut()
-                        .map(|x| x.select(select.as_slice()).unwrap().lazy())
+                        .map(|x| x.select(select.as_slice()).map(|x| x.lazy()))
                 })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         let df = concat(
             &dfs,
             UnionArgs {
@@ -730,16 +711,15 @@ pub struct InnerStackedArrayElem<B: Backend> {
 
 impl<B: Backend> std::fmt::Display for InnerStackedArrayElem<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.elems.is_empty() {
-            write!(f, "empty stacked elements")
-        } else {
-            write!(
+        match (&self.shape, self.elems.first()) {
+            (Some(shape), Some(first)) => write!(
                 f,
                 "{} stacked elements ({}) with {}",
-                self.shape.as_ref().unwrap(),
+                shape,
                 self.elems.len(),
-                self.elems[0].inner().dtype(),
-            )
+                first.inner().dtype(),
+            ),
+            _ => write!(f, "empty stacked elements"),
         }
     }
 }
@@ -765,7 +745,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
                 .elems
                 .iter()
                 .flat_map(|x| x.lock().as_mut().map(|i| i.data()))
-                .process_results(|x| Stackable::vstack(x).unwrap())?;
+                .process_results(|x| Stackable::vstack(x))??;
             Some(array.try_into().map_err(Into::into)?)
         };
         Ok(data)
@@ -785,7 +765,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
                 .flat_map(|x| x.lock().as_mut().map(|i| i.data()))
                 .collect::<Vec<_>>()
                 .into_iter()
-                .process_results(|x| Stackable::vstack(x).unwrap())?;
+                .process_results(|x| Stackable::vstack(x))??;
             Some(array.try_into().map_err(Into::into)?)
         };
         Ok(data)
@@ -797,15 +777,12 @@ impl<B: Backend> InnerStackedArrayElem<B> {
         S: AsRef<SelectInfoElem>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.shape
-            .as_ref()
-            .map(|s| {
-                let n = s.ndim();
-                let full = SelectInfoElem::full();
-                let slice = selection.as_ref().set_axis(axis, n, &full);
-                self.select(slice.as_slice()).map(|x| x.unwrap())
-            })
-            .transpose()
+        let Some(shape) = &self.shape else {
+            return Ok(None);
+        };
+        let full = SelectInfoElem::full();
+        let slice = selection.as_ref().set_axis(axis, shape.ndim(), &full);
+        self.select(slice.as_slice())
     }
 
     pub fn select<D, S>(&self, selection: &[S]) -> Result<Option<D>>
@@ -836,7 +813,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
                         el.inner().select(select.as_slice())
                     }
                 })
-                .process_results(|x| Stackable::vstack(x).unwrap())?;
+                .process_results(|x| Stackable::vstack(x))??;
             if let Some(m) = mapping {
                 Some(
                     array
@@ -875,7 +852,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
                 })
                 .collect::<Vec<_>>()
                 .into_iter()
-                .process_results(|x| Stackable::vstack(x).unwrap())?;
+                .process_results(|x| Stackable::vstack(x))??;
             if let Some(m) = mapping {
                 Some(
                     array
@@ -1014,6 +991,10 @@ where
 {
     type Item = (D, usize, usize);
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "iterator items can’t carry errors yet, see #84"
+    )]
     fn next(&mut self) -> Option<Self::Item> {
         if self.current_position >= self.num_items {
             if self.current_position == 0 {
@@ -1077,6 +1058,10 @@ where
 {
     type Item = (D, usize, usize);
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "iterator items can’t carry errors yet, see #84"
+    )]
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(mat) = self.arrays.get_mut(self.current_array) {
             if let Some((data, start, stop)) = mat.next() {
@@ -1092,7 +1077,8 @@ where
             // return an empty array
             self.current_position = 1;
             Some((
-                self.arrays[0]
+                self.arrays
+                    .first()?
                     .elem
                     .inner()
                     .data()

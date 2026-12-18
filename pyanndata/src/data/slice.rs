@@ -1,6 +1,7 @@
 use crate::data::instance::*;
 
 use anndata::data::{SelectInfo, SelectInfoElem, Shape};
+use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 
 pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectInfo> {
@@ -13,7 +14,10 @@ pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectIn
             .map(|(x, len)| to_select_elem(&x?, *len))
             .collect()
     } else {
-        todo!()
+        Err(PyTypeError::new_err(format!(
+            "indexing with {} is not supported yet",
+            ob.get_type()
+        )))
     }
 }
 
@@ -30,7 +34,7 @@ pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectIn
 ///   expected length, then converts to indices via `boolean_mask_to_indices`.
 /// - **Iterable of booleans**: Attempts to extract as a Python iterable of booleans.
 ///   If successful and length matches, converts to indices. If length is 0, returns
-///   empty selection. If length mismatches, panics.
+///   empty selection. If length mismatches, returns an error.
 /// - **Iterable of integers**: Falls back to extracting as a vector of `usize` indices.
 ///
 /// # Arguments
@@ -38,9 +42,9 @@ pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectIn
 /// * `ob` - A Python object to be interpreted as an index or mask.
 /// * `length` - The expected length of the dimension being indexed.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if a boolean mask's length does not match the expected `length`.
+/// Returns an error if a boolean mask's length does not match the expected `length`.
 ///
 /// # Returns
 ///
@@ -65,11 +69,10 @@ pub fn to_select_elem(ob: &Bound<'_, PyAny>, length: usize) -> PyResult<SelectIn
         if arr.len()? == length {
             boolean_mask_to_indices(arr.as_array().into_iter().copied()).into()
         } else {
-            panic!("boolean mask dimension mismatched")
+            return Err(mask_length_error(arr.len()?, length));
         }
     } else {
-        let boolean_mask: PyResult<Vec<bool>> =
-            ob.try_iter()?.map(|x| x.unwrap().extract()).collect();
+        let boolean_mask: PyResult<Vec<bool>> = ob.try_iter()?.map(|x| x?.extract()).collect();
         match boolean_mask {
             Ok(mask) => {
                 if mask.len() == length {
@@ -77,17 +80,23 @@ pub fn to_select_elem(ob: &Bound<'_, PyAny>, length: usize) -> PyResult<SelectIn
                 } else if mask.is_empty() {
                     Vec::new().into()
                 } else {
-                    panic!("boolean mask dimension mismatched")
+                    return Err(mask_length_error(mask.len(), length));
                 }
             }
             _ => ob
                 .try_iter()?
-                .map(|x| x.unwrap().extract())
+                .map(|x| x?.extract())
                 .collect::<PyResult<Vec<usize>>>()?
                 .into(),
         }
     };
     Ok(select)
+}
+
+fn mask_length_error(mask_len: usize, length: usize) -> PyErr {
+    PyIndexError::new_err(format!(
+        "boolean mask of length {mask_len} does not match dimension of length {length}"
+    ))
 }
 
 fn boolean_mask_to_indices<I>(iter: I) -> Vec<usize>

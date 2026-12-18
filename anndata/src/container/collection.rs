@@ -203,13 +203,10 @@ impl Dim {
 
 impl Display for Dim {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let lock = self.lock().0;
-        if lock.is_none() {
-            write!(f, "None")?;
-        } else {
-            write!(f, "{}", lock.unwrap())?;
+        match *self.lock().0 {
+            None => write!(f, "None"),
+            Some(n) => write!(f, "{n}"),
         }
-        Ok(())
     }
 }
 
@@ -226,12 +223,10 @@ impl DimLock<'_> {
     }
 
     pub fn try_set(&mut self, n: usize) -> Result<()> {
-        if self.0.is_some() && self.0.unwrap() != n {
-            bail!(
-                "dimension cannot be changed from {} to {}",
-                self.0.unwrap(),
-                n
-            );
+        if let Some(old) = *self.0
+            && old != n
+        {
+            bail!("dimension cannot be changed from {old} to {n}");
         } else {
             *self.0 = Some(n);
         }
@@ -315,12 +310,16 @@ impl<B: Backend> InnerAxisArrays<B> {
         }
     }
 
-    fn dim1(&mut self) -> &Dim {
-        self.dim1.as_ref().expect("Dim1 is not set!")
+    fn dim1(&self) -> Result<&Dim> {
+        self.dim1
+            .as_ref()
+            .context("cannot modify AxisArrays without a first dimension")
     }
 
-    fn dim2(&mut self) -> &Dim {
-        self.dim2.as_ref().expect("Dim2 is not set!")
+    fn dim2(&self) -> Result<&Dim> {
+        self.dim2
+            .as_ref()
+            .context("cannot modify AxisArrays without a second dimension")
     }
 
     /// Names along the first axis, i.e. the index dataframes stored here must have.
@@ -354,18 +353,18 @@ impl<B: Backend> InnerAxisArrays<B> {
         let is_df = matches!(data, ArrayData::DataFrame(_));
         match self.axis {
             Axis::Row => {
-                self.dim1().try_set(shape[0])?;
+                self.dim1()?.try_set(shape[0])?;
             }
             Axis::RowColumn => {
-                self.dim1().try_set(shape[0])?;
-                self.dim2().try_set(shape[1])?;
+                self.dim1()?.try_set(shape[0])?;
+                self.dim2()?.try_set(shape[1])?;
             }
             Axis::Pairwise => {
                 ensure!(
                     shape[0] == shape[1],
                     "expecting a square array, but receive a {shape:?} array"
                 );
-                self.dim1().try_set(shape[0])?;
+                self.dim1()?.try_set(shape[0])?;
             }
         }
 
@@ -401,7 +400,7 @@ impl<B: Backend> InnerAxisArrays<B> {
         let shape = { elem.inner().shape().clone() };
         match self.axis {
             Axis::Row => {
-                if let Err(e) = self.dim1().try_set(shape[0]) {
+                if let Err(e) = self.dim1().and_then(|d| d.try_set(shape[0])) {
                     elem.clear()?;
                     bail!(e)
                 } else {
@@ -412,8 +411,8 @@ impl<B: Backend> InnerAxisArrays<B> {
             Axis::RowColumn => {
                 if let Err(e) = self
                     .dim1()
-                    .try_set(shape[0])
-                    .and(self.dim2.as_ref().unwrap().try_set(shape[1]))
+                    .and_then(|d| d.try_set(shape[0]))
+                    .and(self.dim2().and_then(|d| d.try_set(shape[1])))
                 {
                     elem.clear()?;
                     bail!(e)
@@ -426,7 +425,7 @@ impl<B: Backend> InnerAxisArrays<B> {
                 if shape[0] != shape[1] {
                     elem.clear()?;
                     bail!("expecting a square array, but receive a {shape:?} array")
-                } else if let Err(e) = self.dim1().try_set(shape[0]) {
+                } else if let Err(e) = self.dim1().and_then(|d| d.try_set(shape[0])) {
                     elem.clear()?;
                     bail!(e)
                 } else {
@@ -452,7 +451,7 @@ impl<B: Backend> InnerAxisArrays<B> {
                     .try_for_each(|x| x.inner().subset_axis(0, selection[0]))?;
 
                 // We use try_lock here to avoid deadlock in case dim1 is shared with other structures.
-                if let Some(mut lock) = self.dim1.as_ref().unwrap().try_lock() {
+                if let Some(mut lock) = self.dim1()?.try_lock() {
                     lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
                 }
             }
@@ -462,10 +461,10 @@ impl<B: Backend> InnerAxisArrays<B> {
                 }
                 self.values()
                     .try_for_each(|x| x.inner().subset(selection))?;
-                if let Some(mut lock) = self.dim1.as_ref().unwrap().try_lock() {
+                if let Some(mut lock) = self.dim1()?.try_lock() {
                     lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
                 }
-                if let Some(mut lock) = self.dim2.as_ref().unwrap().try_lock() {
+                if let Some(mut lock) = self.dim2()?.try_lock() {
                     lock.set(SelectInfoElemBounds::new(selection[1], lock.get()).len());
                 }
             }
@@ -480,7 +479,7 @@ impl<B: Backend> InnerAxisArrays<B> {
                     slice[1] = selection[0];
                     x.inner().subset(slice.as_slice())
                 })?;
-                if let Some(mut lock) = self.dim1.as_ref().unwrap().try_lock() {
+                if let Some(mut lock) = self.dim1()?.try_lock() {
                     lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
                 }
             }
@@ -666,9 +665,9 @@ impl<B: Backend> StackedAxisArrays<B> {
             .flat_map(|k| {
                 let elems = arrays
                     .iter()
-                    .map(|x| x.inner().get(&k).unwrap().clone())
-                    .collect();
-                if let Ok(arr) = StackedArrayElem::new(elems) {
+                    .map(|x| x.inner().get(&k).cloned())
+                    .collect::<Option<_>>();
+                if let Some(Ok(arr)) = elems.map(StackedArrayElem::new) {
                     Some((k, arr))
                 } else {
                     ignore_keys.push(k);

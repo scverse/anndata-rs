@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, reason = "test support code")]
 pub mod bench;
 mod common;
 pub use common::*;

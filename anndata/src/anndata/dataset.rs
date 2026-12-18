@@ -5,13 +5,15 @@ use crate::{
         elem_io::{open_df, open_obsm},
     },
     backend::{Backend, DataContainer, GroupOp, StoreOp},
-    container::{Axis, Dim, Slot, StackedArrayElem, StackedAxisArrays, StackedDataFrame},
+    container::{
+        Axis, Dim, ElemCollection, Slot, StackedArrayElem, StackedAxisArrays, StackedDataFrame,
+    },
     data::*,
     traits::{AnnDataOp, ElemCollectionOp},
 };
 
-use anyhow::{Context, Result};
-use itertools::Itertools;
+use anyhow::{Context, Result, ensure};
+use itertools::{Either, Itertools};
 use polars::{
     df,
     prelude::{Column, DataFrame},
@@ -138,7 +140,7 @@ impl<B: Backend> AnnDataSet<B> {
         let mut annotation = AnnData::new(filename)?;
 
         // Set VAR.
-        let var_names = adatas.peek().expect("no AnnData objects").1.var_names();
+        let var_names = adatas.peek().context("no AnnData objects")?.1.var_names();
         let n_vars = var_names.len();
         annotation.n_vars = Dim::new(n_vars);
         if !var_names.is_empty() {
@@ -156,7 +158,7 @@ impl<B: Backend> AnnDataSet<B> {
         let mut uns = Vec::new();
 
         for (key, adata) in adatas {
-            assert!(
+            ensure!(
                 adata.var_names() == var_names,
                 "var_names mismatch when stacking AnnData objects"
             );
@@ -189,11 +191,11 @@ impl<B: Backend> AnnDataSet<B> {
             .map(|x| {
                 let mut filename = x.filename();
                 if use_absolute_path {
-                    filename = std::fs::canonicalize(filename).unwrap()
+                    filename = std::fs::canonicalize(filename)?
                 }
-                filename.display().to_string()
+                anyhow::Ok(filename.display().to_string())
             })
-            .collect();
+            .try_collect()?;
         annotation.uns().add(
             "AnnDataSet",
             df!("keys" => file_keys, "file_path" => filenames)?,
@@ -206,14 +208,14 @@ impl<B: Backend> AnnDataSet<B> {
             .reduce(|a, b| a.intersection(&b).cloned().collect())
             .unwrap_or(HashSet::new());
         for key in shared_keys {
-            if uns
-                .iter()
-                .map(|x| x.get_item::<Data>(&key).unwrap().unwrap())
-                .all_equal()
+            let get = |x: &ElemCollection<B>| {
+                x.get_item::<Data>(&key)?
+                    .with_context(|| format!("uns key '{key}' is missing"))
+            };
+            if uns.iter().map(get).process_results(|mut x| x.all_equal())?
+                && let Some(first) = uns.first()
             {
-                annotation
-                    .uns()
-                    .add(&key, uns.first().unwrap().get_item::<Data>(&key)?.unwrap())?;
+                annotation.uns().add(&key, get(first)?)?;
             }
         }
 
@@ -288,8 +290,13 @@ impl<B: Backend> AnnDataSet<B> {
     {
         self.annotation.write_select::<O, _, _>(&select, &out)?;
         let adata = AnnData::open(O::open_rw(&out)?)?;
-        if copy_x {
-            let x: ArrayData = self.anndatas.inner().x.select(select.as_ref())?.unwrap();
+        if copy_x
+            && let Some(x) = self
+                .anndatas
+                .inner()
+                .x
+                .select::<ArrayData, _>(select.as_ref())?
+        {
             adata.set_x(x)?;
         }
         Ok(adata)
@@ -302,7 +309,13 @@ impl<B: Backend> AnnDataSet<B> {
                 self.anndatas.inner().x.chunked(500).map(|x| x.0),
             )?;
         }
-        for ann in self.anndatas.extract().unwrap().files.into_iter() {
+        for ann in self
+            .anndatas
+            .extract()
+            .context("AnnDataSet is already closed")?
+            .files
+            .into_iter()
+        {
             ann.close()?;
         }
         Ok(self.annotation)
@@ -310,7 +323,13 @@ impl<B: Backend> AnnDataSet<B> {
 
     pub fn close(self) -> Result<()> {
         self.annotation.close()?;
-        for ann in self.anndatas.extract().unwrap().files.into_iter() {
+        for ann in self
+            .anndatas
+            .extract()
+            .context("AnnDataSet is already closed")?
+            .files
+            .into_iter()
+        {
             ann.close()?;
         }
         Ok(())
@@ -322,78 +341,66 @@ fn update_anndata_locations_by_map<B: Backend, P: AsRef<Path>>(
     ann: &AnnData<B>,
     new_locations: HashMap<String, P>,
 ) -> Result<Vec<(String, PathBuf)>> {
-    let df: DataFrame = ann
-        .uns()
-        .get_item("AnnDataSet")?
-        .context("key 'AnnDataSet' is not present")?;
-    let keys = df.column("keys").unwrap();
-    let filenames = as_str_vec(df.column("file_path")?);
-    let new_files: Vec<_> = as_str_vec(keys)
-        .into_iter()
-        .zip(filenames)
-        .map(|(k, v)| {
-            let name = new_locations
-                .get(&k)
-                .map_or(PathBuf::from(v), |x| x.as_ref().to_path_buf());
-            (k.to_string(), name)
-        })
-        .collect();
-    let data = DataFrame::new_infer_height(vec![
-        keys.clone(),
-        Column::new(
-            "file_path".into(),
-            new_files
-                .iter()
-                .map(|x| x.1.to_str().unwrap().to_string())
-                .collect::<Vec<_>>(),
-        ),
-    ])
-    .unwrap();
-    if !new_locations.is_empty() {
-        ann.uns().add("AnnDataSet", data)?;
-    }
-    Ok(new_files)
+    update_anndata_locations(ann, |key, _| {
+        Ok(new_locations.get(key).map(|x| x.as_ref().to_path_buf()))
+    })
 }
 
+/// Point AnnData files to the files with the same names in `dir`.
 fn update_anndata_location_dir<B: Backend, P: AsRef<Path>>(
     ann: &AnnData<B>,
     dir: P,
+) -> Result<Vec<(String, PathBuf)>> {
+    // Non-UTF-8 file names can't match any stored (UTF-8) file name.
+    let file_map: HashMap<String, PathBuf> = std::fs::read_dir(dir)?
+        .filter_map_ok(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .try_collect()?;
+    update_anndata_locations(ann, |_, path| {
+        path.file_name()
+            .and_then(|name| file_map.get(name.to_str()?))
+            .map(std::fs::canonicalize)
+            .transpose()
+            .map_err(Into::into)
+    })
+}
+
+/// Apply `relocate` to each (key, path) stored in `uns["AnnDataSet"]`, and save the result if anything changed.
+fn update_anndata_locations<B: Backend>(
+    ann: &AnnData<B>,
+    mut relocate: impl FnMut(&str, &Path) -> Result<Option<PathBuf>>,
 ) -> Result<Vec<(String, PathBuf)>> {
     let df: DataFrame = ann
         .uns()
         .get_item("AnnDataSet")?
         .context("key 'AnnDataSet' is not present")?;
-    let keys = df.column("keys").unwrap();
-    let file_map: HashMap<String, PathBuf> = std::fs::read_dir(dir)?
-        .map(|x| x.map(|entry| (entry.file_name().into_string().unwrap(), entry.path())))
-        .collect::<Result<_, std::io::Error>>()?;
-    let filenames = as_str_vec(df.column("file_path")?);
-    let new_files: Vec<_> = as_str_vec(keys)
+    let keys = df.column("keys")?;
+    let mut changed = false;
+    let new_files: Vec<(String, PathBuf)> = as_str_vec(keys)?
         .into_iter()
-        .zip(filenames)
-        .map(|(k, filename)| {
-            let path = PathBuf::from(filename);
-            let name = path.file_name().unwrap().to_str().unwrap();
-            (
-                k,
-                file_map
-                    .get(name)
-                    .map_or(path, |x| std::fs::canonicalize(x).unwrap()),
-            )
+        .zip_eq(as_str_vec(df.column("file_path")?)?)
+        .map(|(key, path)| {
+            let path = PathBuf::from(path);
+            let path = match relocate(&key, &path)? {
+                Some(new_path) => {
+                    changed = true;
+                    new_path
+                }
+                None => path,
+            };
+            anyhow::Ok((key, path))
         })
-        .collect();
-    let data = DataFrame::new_infer_height(vec![
-        keys.clone(),
-        Column::new(
-            "file_path".into(),
-            new_files
-                .iter()
-                .map(|x| x.1.to_str().unwrap().to_string())
-                .collect::<Vec<_>>(),
-        ),
-    ])
-    .unwrap();
-    ann.uns().add("AnnDataSet", data)?;
+        .try_collect()?;
+    if changed {
+        let file_paths: Vec<&str> = new_files
+            .iter()
+            .map(|(_, path)| path.to_str().context("non-UTF-8 path"))
+            .try_collect()?;
+        let data = DataFrame::new_infer_height(vec![
+            keys.clone(),
+            Column::new("file_path".into(), file_paths),
+        ])?;
+        ann.uns().add("AnnDataSet", data)?;
+    }
     Ok(new_files)
 }
 
@@ -474,15 +481,13 @@ impl<B: Backend> StackedAnnData<B> {
     }
 }
 
-fn as_str_vec(series: &Column) -> Vec<String> {
-    if let Ok(s) = series.str() {
-        s.iter().map(|x| x.unwrap().to_string()).collect::<Vec<_>>()
+fn as_str_vec(series: &Column) -> Result<Vec<String>> {
+    let values = if let Ok(s) = series.str() {
+        Either::Left(s.iter())
     } else {
-        series
-            .cat32()
-            .unwrap()
-            .iter_str()
-            .map(|x| x.unwrap().to_string())
-            .collect::<Vec<_>>()
-    }
+        Either::Right(series.cat32()?.iter_str())
+    };
+    values
+        .map(|x| x.map(str::to_string).context("unexpected null value"))
+        .collect()
 }

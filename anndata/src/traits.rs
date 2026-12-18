@@ -10,6 +10,7 @@ use crate::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use itertools::Itertools as _;
 use polars::prelude::DataFrame;
 use smallvec::SmallVec;
 
@@ -207,16 +208,23 @@ pub trait AnnDataOp {
 
         // Create anndata files
         std::fs::create_dir_all(&out_dir)?;
-        let adatas = indices
+        let adatas: Vec<_> = indices
             .into_iter()
             .map(|(key, idx)| {
                 let path = out_dir.as_ref().join(format!("{key}.h5ad"));
                 let adata = AnnData::<B>::new(&path)?;
                 adata.set_n_obs(idx.len())?;
                 adata.set_n_vars(n_vars)?;
-                Ok((key, (adata, idx)))
+                anyhow::Ok((key, adata, idx))
             })
-            .collect::<Result<HashMap<_, _>>>()?;
+            .try_collect()?;
+        // The group of each observation, as a position in `adatas`
+        let mut groups = vec![None; keys.len()];
+        for (g, (_, _, idx)) in adatas.iter().enumerate() {
+            for &i in idx {
+                groups[i] = Some(g);
+            }
+        }
 
         // Copy obs and var
         {
@@ -224,7 +232,7 @@ pub trait AnnDataOp {
             let var_names = self.var_names();
             let var = self.read_var()?;
             let obs = self.read_obs()?;
-            adatas.iter().try_for_each(|(_, (adata, idx))| {
+            for (_, adata, idx) in adatas.iter() {
                 let idx = SelectInfoElem::from(idx);
                 if !obs_names.is_empty() {
                     adata.set_obs_names(obs_names.select(&idx))?;
@@ -234,54 +242,47 @@ pub trait AnnDataOp {
                 }
                 adata.set_var(var.clone())?;
                 adata.set_obs(Selectable::select_axis(&obs, 0, idx))?;
-                anyhow::Ok(())
-            })?;
+            }
         }
 
         // Copy X
         if let Some(dtype) = self.x().dtype() {
-            let mut x_builders: HashMap<_, _> = match dtype {
+            // One builder per group, in the order of `adatas`
+            let mut x_builders: Vec<_> = match dtype {
                 DataType::Array(t) => adatas
                     .iter()
-                    .map(|(key, (adata, _))| {
-                        (key, MatrixBuilder::new_dense(&adata.file, "X", t).unwrap())
-                    })
-                    .collect(),
+                    .map(|(_, adata, _)| MatrixBuilder::new_dense(&adata.file, "X", t))
+                    .try_collect()?,
                 DataType::CsrMatrix { dtype: t, .. } => adatas
                     .iter()
-                    .map(|(key, (adata, _))| {
-                        (key, MatrixBuilder::new_sparse(&adata.file, "X", t).unwrap())
-                    })
-                    .collect(),
+                    .map(|(_, adata, _)| MatrixBuilder::new_sparse(&adata.file, "X", t))
+                    .try_collect()?,
                 _ => anyhow::bail!("Unsupported data type for X"),
             };
 
-            self.x()
-                .iter::<ArrayData>(10000)
-                .for_each(|(chunk, start, end)| {
-                    let mut idx = HashMap::new();
-                    keys[start..end].iter().enumerate().for_each(|(i, key)| {
-                        idx.entry(key).or_insert(Vec::new()).push(i);
-                    });
+            for (chunk, start, end) in self.x().iter::<ArrayData>(10000) {
+                let mut rows = vec![Vec::new(); adatas.len()];
+                for (i, g) in groups[start..end].iter().enumerate() {
+                    if let Some(g) = g {
+                        rows[*g].push(i);
+                    }
+                }
+                for (builder, rows) in x_builders.iter_mut().zip(rows) {
+                    if !rows.is_empty() {
+                        builder.add(chunk.select_axis(0, SelectInfoElem::from(&rows)))?;
+                    }
+                }
+            }
 
-                    idx.into_iter().for_each(|(key, rows)| {
-                        if let Some(key) = key {
-                            let arr = chunk.select_axis(0, SelectInfoElem::from(&rows));
-                            x_builders.get_mut(&key).unwrap().add(arr).unwrap();
-                        }
-                    });
-                });
-
-            x_builders.into_iter().try_for_each(|(key, builder)| {
-                adatas.get(key).unwrap().0.x.swap(&builder.finish()?);
-                anyhow::Ok(())
-            })?;
+            for ((_, adata, _), builder) in adatas.iter().zip(x_builders) {
+                adata.x.swap(&builder.finish()?);
+            }
         }
 
-        adatas
+        Ok(adatas
             .into_iter()
-            .map(|(key, (adata, _))| Ok((key.to_string(), adata)))
-            .collect()
+            .map(|(key, adata, _)| (key.to_string(), adata))
+            .collect())
     }
 }
 
@@ -922,11 +923,17 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
 }
 
 /// Trait for operations on element collections.
+#[expect(
+    clippy::unwrap_used,
+    reason = "iterator items can’t carry errors yet, see #84"
+)]
 pub trait ElemCollectionOp {
     /// Returns the keys of the collection.
     fn keys(&self) -> Vec<String>;
 
     /// Gets an item from the collection by key.
+    /// Returns `Ok(None)` if the key is not found, and `Err` if reading fails
+    /// or the data can't be converted to `D`.
     fn get_item<D>(&self, key: &str) -> Result<Option<D>>
     where
         D: TryFrom<Data>,
@@ -963,6 +970,10 @@ pub trait ElemCollectionOp {
 }
 
 /// Trait for accessing arrays with multiple axes.
+#[expect(
+    clippy::unwrap_used,
+    reason = "iterator items can’t carry errors yet, see #84"
+)]
 pub trait AxisArraysOp {
     type ArrayElem: ArrayElemOp;
 
@@ -1114,7 +1125,7 @@ impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
     }
 
     fn add<D: Into<ArrayData>>(&self, _key: &str, _data: D) -> Result<()> {
-        todo!()
+        bail!("adding data to stacked AxisArrays is not supported yet")
     }
 
     fn add_iter<I, D>(&self, _key: &str, _data: I) -> Result<()>
@@ -1122,11 +1133,11 @@ impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
         I: Iterator<Item = D>,
         D: ArrayChunk,
     {
-        todo!()
+        bail!("adding data to stacked AxisArrays is not supported yet")
     }
 
     fn remove(&self, _key: &str) -> Result<()> {
-        todo!()
+        bail!("removing data from stacked AxisArrays is not supported yet")
     }
 }
 
@@ -1246,12 +1257,10 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let mut lock = self.lock();
-        if let Some(elem) = lock.as_mut() {
-            elem.data()?.try_into().map_err(Into::into).map(Some)
-        } else {
-            Ok(None)
-        }
+        self.lock()
+            .as_mut()
+            .map(|elem| elem.data()?.try_into().map_err(Into::into))
+            .transpose()
     }
 
     fn take<D>(&self) -> Result<Option<D>>
@@ -1259,12 +1268,10 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let mut lock = self.lock();
-        if let Some(elem) = lock.as_mut() {
-            elem.take()?.try_into().map_err(Into::into).map(Some)
-        } else {
-            Ok(None)
-        }
+        self.lock()
+            .as_mut()
+            .map(|elem| elem.take()?.try_into().map_err(Into::into))
+            .transpose()
     }
 
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
