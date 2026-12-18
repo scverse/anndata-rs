@@ -33,7 +33,12 @@ fn run_case(label: &str, compression: Option<Compression>, csr: &CsMatI<f32, i32
 
     let start = Instant::now();
     let adata = AnnData::<H5>::open(H5::open(&file).unwrap()).unwrap();
-    let x = adata.x().get::<CsMatI<f32, i32, u64>>().unwrap().unwrap();
+    let x = adata
+        .x()
+        .unwrap()
+        .get::<CsMatI<f32, i32, u64>>()
+        .unwrap()
+        .unwrap();
     let read_ms = start.elapsed().as_secs_f64() * 1000.0;
     black_box(x.nnz());
 

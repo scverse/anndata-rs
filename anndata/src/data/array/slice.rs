@@ -357,8 +357,9 @@ impl SelectInfoElem {
 /// use ndarray::Slice;
 ///
 /// let shape = Shape::from(vec![5, 10]);
-/// let select = SelectInfoBounds::new(&[SelectInfoElem::Slice(Slice { start: 0, end: Some(5), step: 1 })], &shape);
+/// let select = SelectInfoBounds::new(&[SelectInfoElem::Slice(Slice { start: 0, end: Some(5), step: 1 })], &shape)?;
 /// assert_eq!(select.in_shape(), shape);
+/// # anyhow::Ok(())
 /// ```
 #[derive(Debug, Clone)]
 pub struct SelectInfoBounds<'a> {
@@ -393,16 +394,24 @@ impl<'a> TryInto<SliceInfo<Vec<SliceInfoElem>, IxDyn, IxDyn>> for SelectInfoBoun
 
 impl<'a> SelectInfoBounds<'a> {
     /// Constructs a new `SelectInfoBounds` with a given selection and shape.
+    /// Fails if the selection has more axes than the shape, or an index is out of bounds.
     ///
     /// # Parameters
     /// - `select`: Reference to a selection, which may include indices and slices.
     /// - `shape`: Shape of the container being indexed.
-    pub fn new<S, E>(select: &'a S, shape: &Shape) -> Self
+    pub fn new<S, E>(select: &'a S, shape: &Shape) -> Result<Self>
     where
         S: AsRef<[E]>,
         E: AsRef<SelectInfoElem> + 'a,
     {
         let select = select.as_ref();
+        if select.len() > shape.ndim() {
+            bail!(
+                "cannot select {} axes from an array with {} axes",
+                select.len(),
+                shape.ndim()
+            );
+        }
         // Missing trailing axes are fully selected
         let full = shape.as_ref().iter().skip(select.len()).map(|&dim| {
             SelectInfoElemBounds::Slice(SliceBounds {
@@ -415,12 +424,11 @@ impl<'a> SelectInfoBounds<'a> {
             .iter()
             .zip(shape.as_ref())
             .map(|(sel, dim)| SelectInfoElemBounds::new(sel.as_ref(), *dim))
-            .chain(full)
-            .collect();
-        Self {
+            .process_results(|x| x.chain(full).collect())?;
+        Ok(Self {
             input_shape: shape.clone(),
             select: res,
-        }
+        })
     }
 
     /// Returns the input shape.
@@ -507,11 +515,18 @@ pub enum SelectInfoElemBounds<'a> {
 
 impl<'a> SelectInfoElemBounds<'a> {
     /// Creates a new bound-aware selection element from a selection element and an axis bound.
-    pub fn new<S: AsRef<SelectInfoElem>>(select: &'a S, bound: usize) -> Self {
-        match select.as_ref() {
-            SelectInfoElem::Index(idx) => Self::Index(idx.as_slice()),
+    /// Fails if an index is out of bounds. Slices are clamped to the bound, like in Python.
+    pub fn new<S: AsRef<SelectInfoElem>>(select: &'a S, bound: usize) -> Result<Self> {
+        Ok(match select.as_ref() {
+            SelectInfoElem::Index(idx) => {
+                if let Some(i) = idx.iter().find(|&&i| i >= bound) {
+                    bail!("index out of bounds: {i} >= {bound}");
+                }
+                Self::Index(idx.as_slice())
+            }
+            SelectInfoElem::Slice(slice) if slice.step == 0 => bail!("slice step cannot be zero"),
             SelectInfoElem::Slice(slice) => Self::Slice(SliceBounds::new(slice, bound)),
-        }
+        })
     }
 
     /// Returns the length of the selection element.
@@ -602,9 +617,14 @@ impl SliceBounds {
             }
         }
 
+        let start = convert(slice.start, bound).min(bound);
+        let end = slice
+            .end
+            .map_or(bound, |x| convert(x, bound))
+            .clamp(start, bound);
         Self {
-            start: convert(slice.start, bound),
-            end: slice.end.map_or(bound, |x| convert(x, bound)),
+            start,
+            end,
             step: slice.step,
         }
     }

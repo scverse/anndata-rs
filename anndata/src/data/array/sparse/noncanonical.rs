@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::backend::*;
 use crate::data::{
-    SelectInfoBounds,
+    SelectInfoBounds, SelectInfoElemBounds,
     array::utils::{coo_to_unsorted_cs, cs_major_minor_index},
     data_traits::*,
     slice::{SelectInfoElem, Shape},
@@ -141,10 +141,7 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive> HasShape for DynCsrNon
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> Selectable
     for DynCsrNonCanonical<I>
 {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         crate::macros::dyn_sparse_map!(self, DynCsrNonCanonical, select, info)
     }
 }
@@ -257,17 +254,32 @@ impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
         (self.offsets, self.indices, self.values)
     }
 
+    /// Checks the structure like [`CsMatI::try_new`] does, but allows unsorted or duplicate column indices.
     pub fn from_csr_data(
         num_rows: usize,
         num_cols: usize,
         row_offsets: Vec<u64>,
         col_indices: Vec<I>,
         data: Vec<N>,
+    ) -> Result<Self>
+    where
+        I: num::Integer,
+    {
+        Self::new_unchecked(num_rows, num_cols, row_offsets, col_indices, data).validated()
+    }
+
+    /// The caller ensures what [`validated`](Self::validated) checks.
+    fn new_unchecked(
+        num_rows: usize,
+        num_cols: usize,
+        offsets: Vec<u64>,
+        indices: Vec<I>,
+        values: Vec<N>,
     ) -> Self {
         Self {
-            offsets: row_offsets,
-            indices: col_indices,
-            values: data,
+            offsets,
+            indices,
+            values,
             num_rows,
             num_cols,
         }
@@ -318,7 +330,7 @@ impl<N: Clone, Ix: sprs::SpIndex> From<CsMatI<N, Ix, u64>> for CsrNonCanonical<N
         let num_rows = csr.rows();
         let num_cols = csr.cols();
         let (offsets, indices, data) = csr.into_raw_storage();
-        Self::from_csr_data(num_rows, num_cols, offsets, indices, data)
+        Self::new_unchecked(num_rows, num_cols, offsets, indices, data)
     }
 }
 
@@ -338,7 +350,7 @@ impl<N: Clone, Ix: sprs::SpIndex> From<&TriMatI<N, Ix>> for CsrNonCanonical<N, I
             coo.col_inds(),
             coo.data(),
         );
-        Self::from_csr_data(coo.rows(), coo.cols(), offsets, indices, data)
+        Self::new_unchecked(coo.rows(), coo.cols(), offsets, indices, data)
     }
 }
 
@@ -411,7 +423,6 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
             indices?,
             data?,
         )
-        .validated()
     }
 }
 
@@ -430,35 +441,27 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
         B: Backend,
         S: AsRef<SelectInfoElem>,
     {
-        ensure!(info.len() <= 2, "index must have at most length 2");
-        // Missing trailing axes are fully selected
-        let full = SelectInfoElem::full();
-        let info: Vec<&SelectInfoElem> = info
+        let shape = Self::get_shape(container)?;
+        let bounds = SelectInfoBounds::new(&info, &shape)?;
+        if bounds
             .iter()
-            .map(AsRef::as_ref)
-            .chain(std::iter::repeat(&full))
-            .take(2)
-            .collect();
-
-        if info.iter().all(|s| s.is_full()) {
+            .zip(shape.as_ref())
+            .all(|(b, &n)| b.is_full(n))
+        {
             return Self::read(container);
         }
 
-        let data = if let SelectInfoElem::Slice(s) = info[0]
+        let data = if let SelectInfoElemBounds::Slice(s) = &bounds.as_ref()[0]
             && s.step == 1
         {
             let group = container.as_group()?;
-            let indptr_slice = if let Some(end) = s.end {
-                SelectInfoElem::from(s.start..end + 1)
-            } else {
-                SelectInfoElem::from(s.start..)
-            };
+            let indptr_slice = SelectInfoElem::from(s.start..s.end + 1);
             let mut indptr: Vec<u64> = read_indices_slice::<B, _, u64, _>(
                 &group.open_dataset("indptr")?,
                 &[indptr_slice],
             )?;
-            let lo = indptr[0];
-            let slice = SelectInfoElem::from(lo as usize..indptr[indptr.len() - 1] as usize);
+            let (&lo, &hi) = indptr.first().zip(indptr.last()).context("empty indptr")?;
+            let slice = SelectInfoElem::from(lo as usize..hi as usize);
             let (data, indices) = rayon::join(
                 || {
                     group
@@ -469,17 +472,12 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 || read_indices_slice::<B, _, I, _>(&group.open_dataset("indices")?, &[&slice]),
             );
             indptr.iter_mut().for_each(|x| *x -= lo);
-            Self::from_csr_data(
-                indptr.len() - 1,
-                Self::get_shape(container)?[1],
-                indptr,
-                indices?,
-                data?,
-            )
-            .validated()?
-            .select_axis(1, info[1])
+            Self::from_csr_data(indptr.len() - 1, shape[1], indptr, indices?, data?)?.select_axis(
+                1,
+                info.get(1).map_or(&SelectInfoElem::full(), AsRef::as_ref),
+            )?
         } else {
-            Self::read(container)?.select(&info)
+            Self::read(container)?.try_select(info)?
         };
         Ok(data)
     }
@@ -557,14 +555,8 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
 impl<N: Clone, I: sprs::SpIndex + num::Integer + num::FromPrimitive> Selectable
     for CsrNonCanonical<N, I>
 {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
-        if info.as_ref().len() != 2 {
-            panic!("DataFrame only support 2D selection");
-        }
-        let select = SelectInfoBounds::new(&info, &self.shape());
+    fn select(&self, info: &SelectInfoBounds) -> Self {
+        let select = info;
         let major = select.as_ref()[0].to_vec();
         let minor = select.as_ref()[1].to_vec();
         let (indptr, indices, data) = cs_major_minor_index(
@@ -575,7 +567,7 @@ impl<N: Clone, I: sprs::SpIndex + num::Integer + num::FromPrimitive> Selectable
             &self.indices,
             &self.values,
         );
-        Self::from_csr_data(
+        Self::new_unchecked(
             select.as_ref()[0].len(),
             select.as_ref()[1].len(),
             indptr,
@@ -620,7 +612,7 @@ impl<N: Clone, I: sprs::SpIndex> Stackable for CsrNonCanonical<N, I> {
             new_values.extend_from_slice(&m.values);
         }
 
-        Ok(Self::from_csr_data(
+        Ok(Self::new_unchecked(
             num_rows,
             num_cols,
             new_offsets,
@@ -630,14 +622,10 @@ impl<N: Clone, I: sprs::SpIndex> Stackable for CsrNonCanonical<N, I> {
     }
 }
 
-impl<N, I: sprs::SpIndex + ToPrimitive> From<&CsrNonCanonical<N, I>> for TriMatI<N, I>
+impl<N, I: sprs::SpIndex> From<&CsrNonCanonical<N, I>> for TriMatI<N, I>
 where
     N: Clone,
 {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "`From` can’t fail, should become `TryFrom`, see #84"
-    )]
     fn from(csr: &CsrNonCanonical<N, I>) -> Self {
         let mut coo = TriMatI::new((csr.num_rows, csr.num_cols));
         for row in 0..csr.num_rows {
@@ -646,7 +634,8 @@ where
             for i in start..end {
                 coo.add_triplet(
                     row,
-                    csr.indices[i].to_usize().unwrap(),
+                    // validated on construction
+                    csr.indices[i].index_unchecked(),
                     csr.values[i].clone(),
                 );
             }

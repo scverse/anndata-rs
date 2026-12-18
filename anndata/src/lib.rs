@@ -18,7 +18,7 @@
 //!
 //! # fn main() -> anyhow::Result<()> {
 //! let adata = AnnData::<H5>::open(H5::open("data.h5ad")?)?;
-//! println!("Rows: {}, Cols: {}", adata.n_obs(), adata.n_vars());
+//! println!("Rows: {}, Cols: {}", adata.n_obs()?, adata.n_vars()?);
 //!
 //! // Zarr stores can be local paths or `s3://` / `http(s)://` URIs.
 //! let local = AnnData::<Zarr>::open(Zarr::open("data.zarr")?)?;
@@ -37,9 +37,9 @@
 //! # use anndata_hdf5::H5;
 //! # fn main() -> anyhow::Result<()> {
 //! # let adata = AnnData::<H5>::open(H5::open("data.h5ad")?)?;
-//! let x: ArrayData = adata.x().get()?.unwrap();
+//! let x: ArrayData = adata.x()?.get()?.unwrap();
 //! let obs = adata.read_obs()?;
-//! let pca: ArrayData = adata.obsm().get_item("X_pca")?.unwrap();
+//! let pca: ArrayData = adata.obsm()?.get_item("X_pca")?.unwrap();
 //! # Ok(())
 //! # }
 //! ```
@@ -79,9 +79,9 @@
 //! # fn main() -> anyhow::Result<()> {
 //! # let adata = AnnData::<H5>::open(H5::open("data.h5ad")?)?;
 //! let x: ArrayData = adata.take_x()?.unwrap();
-//! let obsm: HashMap<String, ArrayData> = adata.obsm().drain().collect();
+//! let obsm: HashMap<String, ArrayData> = adata.obsm()?.drain()?.collect::<anyhow::Result<_>>()?;
 //!
-//! adata.layers().get("counts").unwrap().enable_cache();
+//! adata.layers()?.get("counts")?.unwrap().enable_cache();
 //! # Ok(())
 //! # }
 //! ```
@@ -102,7 +102,7 @@
 //!     "sample",
 //!     false,
 //! )?;
-//! let x: Option<ArrayData> = dataset.x().get()?;
+//! let x: Option<ArrayData> = dataset.x()?.get()?;
 //! # Ok(())
 //! # }
 //! ```
@@ -132,4 +132,4 @@ pub use container::{
 pub use data::{
     ArrayData, Data, HasShape, Readable, ReadableArray, Selectable, Writable, WritableArray,
 };
-pub use traits::{AnnDataOp, ArrayElemOp, AxisArraysOp, ElemCollectionOp};
+pub use traits::{AnnDataOp, ArrayElemOp, AxisArraysOp, ElemCollectionOp, ElemOp};

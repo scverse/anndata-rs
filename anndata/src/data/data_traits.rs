@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use crate::backend::{AttributeOp, Backend, DataContainer, DataType, GroupOp};
 use crate::data::{
     array::DynScalar,
-    array::slice::{SelectInfoElem, Shape},
+    array::slice::{SelectInfoBounds, SelectInfoElem, Shape},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use ndarray::ArrayD;
 use serde_json::Value;
 
@@ -145,18 +145,32 @@ pub trait Indexable: HasShape {
 }
 
 pub trait Selectable: HasShape {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>;
+    /// Selects `info`, which [`SelectInfoBounds::new`] checked against `self.shape()`.
+    fn select(&self, info: &SelectInfoBounds) -> Self;
 
-    fn select_axis<S>(&self, axis: usize, slice: S) -> Self
+    /// Checks `info` against `self.shape()`, then selects it.
+    fn try_select<S>(&self, info: &[S]) -> Result<Self>
     where
         S: AsRef<SelectInfoElem>,
         Self: Sized,
     {
+        Ok(self.select(&SelectInfoBounds::new(&info, &self.shape())?))
+    }
+
+    fn select_axis<S>(&self, axis: usize, slice: S) -> Result<Self>
+    where
+        S: AsRef<SelectInfoElem>,
+        Self: Sized,
+    {
+        let shape = self.shape();
+        ensure!(
+            axis < shape.ndim(),
+            "axis {axis} out of bounds for an array with {} axes",
+            shape.ndim()
+        );
         let full = SelectInfoElem::full();
-        let selection = slice.as_ref().set_axis(axis, self.shape().ndim(), &full);
-        self.select(selection.as_slice())
+        let selection = slice.as_ref().set_axis(axis, shape.ndim(), &full);
+        self.try_select(selection.as_slice())
     }
 }
 

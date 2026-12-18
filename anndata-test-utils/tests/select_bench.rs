@@ -26,7 +26,7 @@ where
     let full = SelectInfoElem::full();
     let sel_rows = [SelectInfoElem::Index(row_half.clone()), full.clone()];
     time_it("subset rows (index), all cols", repeats, || {
-        csr.select(&sel_rows)
+        csr.try_select(&sel_rows).expect("selection is in bounds")
     });
 
     // Half the rows, half the columns (the slow HashMap path).
@@ -36,7 +36,7 @@ where
         SelectInfoElem::Index(col_half.clone()),
     ];
     time_it("subset rows + cols (both index)", repeats, || {
-        csr.select(&sel_both)
+        csr.try_select(&sel_both).expect("selection is in bounds")
     });
 
     // Strided column selection (monotonic, sparse in the minor axis).
@@ -46,7 +46,7 @@ where
         SelectInfoElem::Index(col_stride),
     ];
     time_it("subset rows + strided cols", repeats, || {
-        csr.select(&sel_stride)
+        csr.try_select(&sel_stride).expect("selection is in bounds")
     });
 
     // Shuffled (non-monotonic) column selection: exercises the sorting path.
@@ -59,7 +59,10 @@ where
     time_it(
         "subset rows + reversed cols (non-monotonic)",
         repeats,
-        || csr.select(&sel_shuffled),
+        || {
+            csr.try_select(&sel_shuffled)
+                .expect("selection is in bounds")
+        },
     );
 }
 

@@ -7,7 +7,7 @@ use crate::{
     backend::*,
     data::{
         data_traits::*,
-        slice::{SelectInfoElem, SelectInfoElemBounds, Shape},
+        slice::{SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds, Shape},
     },
 };
 
@@ -88,29 +88,19 @@ impl<T: BackendData, D: Dimension> Indexable for Array<T, D> {
 }
 
 impl<T: Clone, D: Dimension> Selectable for Array<T, D> {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         let arr = self.view().into_dyn();
-        let slices = info
-            .as_ref()
+        let select = info.as_ref();
+        let slices = select
             .iter()
-            .map(|x| match x.as_ref() {
-                SelectInfoElem::Slice(slice) => Some(SliceInfoElem::from(*slice)),
+            .map(|x| match x {
+                SelectInfoElemBounds::Slice(slice) => Some(SliceInfoElem::from(*slice)),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>();
         if let Some(slices) = slices {
             arr.slice(slices.as_slice()).into_owned()
         } else {
-            let shape = self.shape();
-            let select: Vec<_> = info
-                .as_ref()
-                .iter()
-                .zip(shape)
-                .map(|(x, n)| SelectInfoElemBounds::new(x.as_ref(), *n))
-                .collect();
             let new_shape = select.iter().map(|x| x.len()).collect::<Vec<_>>();
             ArrayD::from_shape_fn(new_shape, |idx| {
                 let new_idx: Vec<_> = (0..idx.ndim()).map(|i| select[i].index(idx[i])).collect();
@@ -261,10 +251,7 @@ impl Indexable for CategoricalArray {
 }
 
 impl Selectable for CategoricalArray {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         CategoricalArray {
             codes: Selectable::select(&self.codes, info),
             categories: self.categories.clone(),

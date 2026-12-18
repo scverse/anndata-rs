@@ -2,7 +2,7 @@ use crate::{
     backend::*,
     data::{
         data_traits::*,
-        slice::{SelectInfoElem, Shape},
+        slice::{SelectInfoBounds, SelectInfoElem, Shape},
     },
     macros::arith,
 };
@@ -270,10 +270,7 @@ impl Indexable for DynArray {
 }
 
 impl Selectable for DynArray {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         macro_rules! fun {
             ($variant:ident, $exp:expr) => {
                 Selectable::select($exp, info).into()

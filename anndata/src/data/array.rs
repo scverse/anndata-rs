@@ -17,7 +17,7 @@ use crate::data::{DataType, data_traits::*};
 
 use anyhow::{Result, bail};
 use itertools::Itertools;
-use ndarray::{Array, ArrayD, RemoveAxis};
+use ndarray::{Array, RemoveAxis};
 use polars::prelude::DataFrame;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -267,16 +267,21 @@ impl Indexable for ArrayData {
 }
 
 impl Selectable for ArrayData {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         match self {
             ArrayData::Array(data) => data.select(info).into(),
             ArrayData::CsrMatrix(data) => data.select(info).into(),
             ArrayData::CsrNonCanonical(data) => data.select(info).into(),
             ArrayData::CscMatrix(data) => data.select(info).into(),
             ArrayData::DataFrame(data) => Selectable::select(data, info).into(),
+        }
+    }
+
+    /// Forwards to [`DataFrame::try_select`], which also rejects duplicate columns.
+    fn try_select<S: AsRef<SelectInfoElem>>(&self, info: &[S]) -> Result<Self> {
+        match self {
+            ArrayData::DataFrame(data) => Ok(data.try_select(info)?.into()),
+            _ => Ok(self.select(&SelectInfoBounds::new(&info, &self.shape())?)),
         }
     }
 }
@@ -322,48 +327,6 @@ impl Stackable for ArrayData {
                 .map(DataFrame::try_from)
                 .process_results(|x| <DataFrame as Stackable>::vstack(x))?
                 .map(|x| x.into()),
-        }
-    }
-}
-
-impl ArrayArithmetic for ArrayData {
-    fn sum(&self) -> f64 {
-        match self {
-            ArrayData::Array(data) => ArrayArithmetic::sum(data),
-            ArrayData::CsrMatrix(data) => ArrayArithmetic::sum(data),
-            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::sum(data),
-            ArrayData::CscMatrix(data) => ArrayArithmetic::sum(data),
-            ArrayData::DataFrame(_) => panic!("Cannot compute sum for DataFrame"),
-        }
-    }
-
-    fn sum_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
-        match self {
-            ArrayData::Array(data) => ArrayArithmetic::sum_axis(data, axis),
-            ArrayData::CsrMatrix(data) => ArrayArithmetic::sum_axis(data, axis),
-            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::sum_axis(data, axis),
-            ArrayData::CscMatrix(data) => ArrayArithmetic::sum_axis(data, axis),
-            ArrayData::DataFrame(_) => bail!("Cannot compute sum for DataFrame"),
-        }
-    }
-
-    fn min(&self) -> f64 {
-        match self {
-            ArrayData::Array(data) => ArrayArithmetic::min(data),
-            ArrayData::CsrMatrix(data) => ArrayArithmetic::min(data),
-            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::min(data),
-            ArrayData::CscMatrix(data) => ArrayArithmetic::min(data),
-            ArrayData::DataFrame(_) => panic!("Cannot compute min for DataFrame"),
-        }
-    }
-
-    fn max(&self) -> f64 {
-        match self {
-            ArrayData::Array(data) => ArrayArithmetic::max(data),
-            ArrayData::CsrMatrix(data) => ArrayArithmetic::max(data),
-            ArrayData::CsrNonCanonical(data) => ArrayArithmetic::max(data),
-            ArrayData::CscMatrix(data) => ArrayArithmetic::max(data),
-            ArrayData::DataFrame(_) => panic!("Cannot compute max for DataFrame"),
         }
     }
 }
@@ -438,6 +401,13 @@ mod tests {
     }
 
     #[test]
+    fn test_arraydata_dataframe_duplicate_columns() {
+        let df: ArrayData = polars::df!("a" => [1, 2], "b" => [3, 4]).unwrap().into();
+        let dup = [SelectInfoElem::full(), SelectInfoElem::Index(vec![0, 0])];
+        assert!(df.try_select(&dup).is_err());
+    }
+
+    #[test]
     fn test_arraydata_stackable_vstack_sprs() {
         let csr1: CsMatI<f64, u32, u64> =
             CsMatI::new((2, 3), vec![0, 1, 2], vec![0, 1], vec![1.0, 2.0]);
@@ -459,13 +429,10 @@ mod tests {
         }
 
         // canonical and non-canonical (duplicate entry), in both orders
-        let dup: ArrayData = DynCsrNonCanonical::from(CsrNonCanonical::from_csr_data(
-            1,
-            3,
-            vec![0, 2],
-            vec![1u64, 1],
-            vec![4.0f64, 5.0],
-        ))
+        let dup: ArrayData = DynCsrNonCanonical::from(
+            CsrNonCanonical::from_csr_data(1, 3, vec![0, 2], vec![1u64, 1], vec![4.0f64, 5.0])
+                .unwrap(),
+        )
         .into();
         for (items, indices) in [
             (vec![d1.clone(), dup.clone()], [0, 1, 1, 1]),

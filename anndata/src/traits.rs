@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::Path};
 
 use crate::{
-    AnnData, AnnDataSet, ArrayElem, AxisArrays, Backend, ElemCollection, StackedArrayElem,
+    AnnData, AnnDataSet, ArrayElem, AxisArrays, Backend, Elem, ElemCollection, StackedArrayElem,
     StackedAxisArrays,
     anndata::elem_io::{new_mapping, open_layers, open_obsm, open_obsp, open_varm, open_varp},
     backend::DataType,
@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use itertools::Itertools as _;
 use polars::prelude::DataFrame;
 use smallvec::SmallVec;
+use std::ops::Deref;
 
 /// Trait defining operations on an AnnData container.
 pub trait AnnDataOp {
@@ -25,7 +26,7 @@ pub trait AnnDataOp {
         Self: 'a;
 
     /// Returns the 'X' element.
-    fn x(&self) -> Self::X;
+    fn x(&self) -> Result<Self::X>;
 
     /// Sets the 'X' element from an iterator.
     /// Note: The original data will be lost if an error occurs during the writing.
@@ -41,18 +42,18 @@ pub trait AnnDataOp {
     fn del_x(&self) -> Result<()>;
 
     /// Returns the number of observations (rows).
-    fn n_obs(&self) -> usize;
+    fn n_obs(&self) -> Result<usize>;
     /// Returns the number of variables (columns).
-    fn n_vars(&self) -> usize;
+    fn n_vars(&self) -> Result<usize>;
 
     /// Sets the number of observations.
     fn set_n_obs(&self, n: usize) -> Result<()>;
     fn set_n_vars(&self, n: usize) -> Result<()>;
 
     /// Returns the names of observations.
-    fn obs_names(&self) -> DataFrameIndex;
+    fn obs_names(&self) -> Result<DataFrameIndex>;
     /// Returns the names of variables.
-    fn var_names(&self) -> DataFrameIndex;
+    fn var_names(&self) -> Result<DataFrameIndex>;
 
     /// Changes the names of observations.
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()>;
@@ -75,7 +76,7 @@ pub trait AnnDataOp {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.x().take()
+        self.x()?.take()
     }
 
     /// Changes the observation annotations.
@@ -91,17 +92,17 @@ pub trait AnnDataOp {
     fn del_var(&self) -> Result<()>;
 
     /// Returns a reference to the unstructured data.
-    fn uns(&self) -> Self::ElemCollectionRef<'_>;
+    fn uns(&self) -> Result<Self::ElemCollectionRef<'_>>;
     /// Returns a reference to the observation matrix.
-    fn obsm(&self) -> Self::AxisArraysRef<'_>;
+    fn obsm(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the observation pairwise data.
-    fn obsp(&self) -> Self::AxisArraysRef<'_>;
+    fn obsp(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the variable matrix.
-    fn varm(&self) -> Self::AxisArraysRef<'_>;
+    fn varm(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the variable pairwise data.
-    fn varp(&self) -> Self::AxisArraysRef<'_>;
+    fn varp(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the layers.
-    fn layers(&self) -> Self::AxisArraysRef<'_>;
+    fn layers(&self) -> Result<Self::AxisArraysRef<'_>>;
 
     /// Sets the unstructured data.
     fn set_uns<I, D>(&self, data: I) -> Result<()>
@@ -110,7 +111,7 @@ pub trait AnnDataOp {
         D: Into<Data>,
     {
         self.del_uns()?;
-        let uns = self.uns();
+        let uns = self.uns()?;
         data.into_iter().try_for_each(|(k, v)| uns.add(&k, v))
     }
 
@@ -121,7 +122,7 @@ pub trait AnnDataOp {
         D: Into<ArrayData>,
     {
         self.del_obsm()?;
-        let obsm = self.obsm();
+        let obsm = self.obsm()?;
         data.into_iter().try_for_each(|(k, v)| obsm.add(&k, v))
     }
 
@@ -132,7 +133,7 @@ pub trait AnnDataOp {
         D: Into<ArrayData>,
     {
         self.del_obsp()?;
-        let obsp = self.obsp();
+        let obsp = self.obsp()?;
         data.into_iter().try_for_each(|(k, v)| obsp.add(&k, v))
     }
     /// Sets the variable matrix.
@@ -142,7 +143,7 @@ pub trait AnnDataOp {
         D: Into<ArrayData>,
     {
         self.del_varm()?;
-        let varm = self.varm();
+        let varm = self.varm()?;
         data.into_iter().try_for_each(|(k, v)| varm.add(&k, v))
     }
     /// Sets the variable pairwise data.
@@ -152,7 +153,7 @@ pub trait AnnDataOp {
         D: Into<ArrayData>,
     {
         self.del_varp()?;
-        let varp = self.varp();
+        let varp = self.varp()?;
         data.into_iter().try_for_each(|(k, v)| varp.add(&k, v))
     }
     /// Sets the layers.
@@ -162,7 +163,7 @@ pub trait AnnDataOp {
         D: Into<ArrayData>,
     {
         self.del_layers()?;
-        let layers = self.layers();
+        let layers = self.layers()?;
         data.into_iter().try_for_each(|(k, v)| layers.add(&k, v))
     }
 
@@ -193,9 +194,9 @@ pub trait AnnDataOp {
         keys: &[Option<String>],
         out_dir: P,
     ) -> Result<HashMap<String, AnnData<B>>> {
-        let n_vars = self.n_vars();
+        let n_vars = self.n_vars()?;
         ensure!(
-            keys.len() == self.n_obs(),
+            keys.len() == self.n_obs()?,
             "Length of grouping keys must match number of observations"
         );
 
@@ -228,25 +229,25 @@ pub trait AnnDataOp {
 
         // Copy obs and var
         {
-            let obs_names = self.obs_names();
-            let var_names = self.var_names();
+            let obs_names = self.obs_names()?;
+            let var_names = self.var_names()?;
             let var = self.read_var()?;
             let obs = self.read_obs()?;
             for (_, adata, idx) in adatas.iter() {
                 let idx = SelectInfoElem::from(idx);
                 if !obs_names.is_empty() {
-                    adata.set_obs_names(obs_names.select(&idx))?;
+                    adata.set_obs_names(obs_names.select(&idx)?)?;
                 }
                 if !var_names.is_empty() {
                     adata.set_var_names(var_names.clone())?;
                 }
                 adata.set_var(var.clone())?;
-                adata.set_obs(Selectable::select_axis(&obs, 0, idx))?;
+                adata.set_obs(Selectable::select_axis(&obs, 0, idx)?)?;
             }
         }
 
         // Copy X
-        if let Some(dtype) = self.x().dtype() {
+        if let Some(dtype) = self.x()?.dtype() {
             // One builder per group, in the order of `adatas`
             let mut x_builders: Vec<_> = match dtype {
                 DataType::Array(t) => adatas
@@ -260,7 +261,8 @@ pub trait AnnDataOp {
                 _ => anyhow::bail!("Unsupported data type for X"),
             };
 
-            for (chunk, start, end) in self.x().iter::<ArrayData>(10000) {
+            for chunk in self.x()?.iter::<ArrayData>(10000)? {
+                let (chunk, start, end) = chunk?;
                 let mut rows = vec![Vec::new(); adatas.len()];
                 for (i, g) in groups[start..end].iter().enumerate() {
                     if let Some(g) = g {
@@ -269,7 +271,7 @@ pub trait AnnDataOp {
                 }
                 for (builder, rows) in x_builders.iter_mut().zip(rows) {
                     if !rows.is_empty() {
-                        builder.add(chunk.select_axis(0, SelectInfoElem::from(&rows)))?;
+                        builder.add(chunk.select_axis(0, SelectInfoElem::from(&rows))?)?;
                     }
                 }
             }
@@ -297,7 +299,7 @@ impl<T: AnnDataOp> AnnDataOp for &T {
     where
         Self: 'a;
 
-    fn x(&self) -> Self::X {
+    fn x(&self) -> Result<Self::X> {
         (*self).x()
     }
 
@@ -317,11 +319,11 @@ impl<T: AnnDataOp> AnnDataOp for &T {
         (*self).del_x()
     }
 
-    fn n_obs(&self) -> usize {
+    fn n_obs(&self) -> Result<usize> {
         (*self).n_obs()
     }
 
-    fn n_vars(&self) -> usize {
+    fn n_vars(&self) -> Result<usize> {
         (*self).n_vars()
     }
 
@@ -333,11 +335,11 @@ impl<T: AnnDataOp> AnnDataOp for &T {
         (*self).set_n_vars(n)
     }
 
-    fn obs_names(&self) -> DataFrameIndex {
+    fn obs_names(&self) -> Result<DataFrameIndex> {
         (*self).obs_names()
     }
 
-    fn var_names(&self) -> DataFrameIndex {
+    fn var_names(&self) -> Result<DataFrameIndex> {
         (*self).var_names()
     }
 
@@ -381,27 +383,27 @@ impl<T: AnnDataOp> AnnDataOp for &T {
         (*self).del_var()
     }
 
-    fn uns(&self) -> Self::ElemCollectionRef<'_> {
+    fn uns(&self) -> Result<Self::ElemCollectionRef<'_>> {
         (*self).uns()
     }
 
-    fn obsm(&self) -> Self::AxisArraysRef<'_> {
+    fn obsm(&self) -> Result<Self::AxisArraysRef<'_>> {
         (*self).obsm()
     }
 
-    fn obsp(&self) -> Self::AxisArraysRef<'_> {
+    fn obsp(&self) -> Result<Self::AxisArraysRef<'_>> {
         (*self).obsp()
     }
 
-    fn varm(&self) -> Self::AxisArraysRef<'_> {
+    fn varm(&self) -> Result<Self::AxisArraysRef<'_>> {
         (*self).varm()
     }
 
-    fn varp(&self) -> Self::AxisArraysRef<'_> {
+    fn varp(&self) -> Result<Self::AxisArraysRef<'_>> {
         (*self).varp()
     }
 
-    fn layers(&self) -> Self::AxisArraysRef<'_> {
+    fn layers(&self) -> Result<Self::AxisArraysRef<'_>> {
         (*self).layers()
     }
 
@@ -483,8 +485,8 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
     type AxisArraysRef<'a> = &'a AxisArrays<B>;
     type ElemCollectionRef<'a> = &'a ElemCollection<B>;
 
-    fn x(&self) -> Self::X {
-        self.x.clone()
+    fn x(&self) -> Result<Self::X> {
+        Ok(self.x.clone())
     }
 
     fn set_x_from_iter<I: Iterator<Item = D>, D: ArrayChunk>(&self, iter: I) -> Result<()> {
@@ -492,7 +494,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         let mut vars_lock = self.n_vars.lock();
         self.del_x()?;
         let new_elem = ArrayElem::try_from(ArrayChunk::write_by_chunk(iter, &self.file, "X")?)?;
-        let shape = new_elem.inner().shape().clone();
+        let shape = new_elem.inner()?.shape().clone();
 
         match obs_lock.try_set(shape[0]).and(vars_lock.try_set(shape[1])) {
             Ok(_) => {
@@ -517,7 +519,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.n_vars.try_set(shape[1])?;
 
         if !self.x.is_none() {
-            self.x.inner().save(data)?;
+            self.x.inner()?.save(data)?;
         } else {
             let new_elem = ArrayElem::try_from(data.write(&self.file, "X")?)?;
             self.x.swap(&new_elem);
@@ -529,21 +531,21 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.x.clear()
     }
 
-    fn n_obs(&self) -> usize {
-        self.n_obs.get()
+    fn n_obs(&self) -> Result<usize> {
+        Ok(self.n_obs.get())
     }
-    fn n_vars(&self) -> usize {
-        self.n_vars.get()
+    fn n_vars(&self) -> Result<usize> {
+        Ok(self.n_vars.get())
     }
 
     fn set_n_obs(&self, n: usize) -> Result<()> {
         let mut n_obs = self.n_obs.lock();
         if let Err(e) = n_obs.try_set(n) {
-            if self.x().is_none()
+            if self.x.is_none()
                 && self.obs.is_none()
-                && self.obsm().is_empty()
-                && self.obsp().is_empty()
-                && self.layers().is_empty()
+                && self.obsm()?.is_empty()
+                && self.obsp()?.is_empty()
+                && self.layers()?.is_empty()
             {
                 n_obs.set(n);
             } else {
@@ -555,11 +557,11 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
     fn set_n_vars(&self, n: usize) -> Result<()> {
         let mut n_vars = self.n_vars.lock();
         if let Err(e) = n_vars.try_set(n) {
-            if self.x().is_none()
+            if self.x.is_none()
                 && self.var.is_none()
-                && self.varm().is_empty()
-                && self.varp().is_empty()
-                && self.layers().is_empty()
+                && self.varm()?.is_empty()
+                && self.varp()?.is_empty()
+                && self.layers()?.is_empty()
             {
                 n_vars.set(n);
             } else {
@@ -569,18 +571,20 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         Ok(())
     }
 
-    fn obs_names(&self) -> DataFrameIndex {
-        self.obs
+    fn obs_names(&self) -> Result<DataFrameIndex> {
+        Ok(self
+            .obs
             .lock()
             .as_ref()
-            .map_or(DataFrameIndex::empty(), |obs| obs.index.clone())
+            .map_or(DataFrameIndex::empty(), |obs| obs.index.clone()))
     }
 
-    fn var_names(&self) -> DataFrameIndex {
-        self.var
+    fn var_names(&self) -> Result<DataFrameIndex> {
+        Ok(self
+            .var
             .lock()
             .as_ref()
-            .map_or(DataFrameIndex::empty(), |var| var.index.clone())
+            .map_or(DataFrameIndex::empty(), |var| var.index.clone()))
     }
 
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()> {
@@ -589,7 +593,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
             let df = InnerDataFrameElem::new(&self.file, "obs", Some(index), &DataFrame::empty())?;
             self.obs.insert(df);
         } else {
-            self.obs.inner().set_index(index)?;
+            self.obs.inner()?.set_index(index)?;
         }
         // Dataframes in obsm are indexed by the obs names.
         self.obsm
@@ -606,7 +610,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
             let df = InnerDataFrameElem::new(&self.file, "var", Some(index), &DataFrame::empty())?;
             self.var.insert(df);
         } else {
-            self.var.inner().set_index(index)?;
+            self.var.inner()?.set_index(index)?;
         }
         self.varm
             .lock()
@@ -617,7 +621,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
     }
 
     fn obs_ix<'a, I: IntoIterator<Item = &'a str>>(&self, names: I) -> Result<Vec<usize>> {
-        let inner = self.obs.inner();
+        let inner = self.obs.inner()?;
         names
             .into_iter()
             .map(|i| {
@@ -630,7 +634,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
     }
 
     fn var_ix<'a, I: IntoIterator<Item = &'a str>>(&self, names: I) -> Result<Vec<usize>> {
-        let inner = self.var.inner();
+        let inner = self.var.inner()?;
         names
             .into_iter()
             .map(|i| {
@@ -663,7 +667,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.obs
                     .insert(InnerDataFrameElem::new(&self.file, "obs", None, &obs)?);
             } else {
-                self.obs.inner().save(obs)?;
+                self.obs.inner()?.save(obs)?;
             }
         }
         Ok(())
@@ -677,7 +681,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.var
                     .insert(InnerDataFrameElem::new(&self.file, "var", None, &var)?);
             } else {
-                self.var.inner().save(var)?;
+                self.var.inner()?.save(var)?;
             }
         }
         Ok(())
@@ -691,16 +695,16 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.get_var().clear()
     }
 
-    fn uns(&self) -> Self::ElemCollectionRef<'_> {
+    fn uns(&self) -> Result<Self::ElemCollectionRef<'_>> {
         if self.uns.is_none() {
             let elems = new_mapping(&self.file, "uns").and_then(ElemCollection::new);
             if let Ok(uns) = elems {
                 self.uns.swap(&uns);
             }
         }
-        &self.uns
+        Ok(&self.uns)
     }
-    fn obsm(&self) -> Self::AxisArraysRef<'_> {
+    fn obsm(&self) -> Result<Self::AxisArraysRef<'_>> {
         if self.obsm.is_none() {
             let arrays =
                 new_mapping(&self.file, "obsm").and_then(|g| open_obsm(g, Some(&self.n_obs)));
@@ -708,9 +712,9 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.obsm.swap(&obsm);
             }
         }
-        &self.obsm
+        Ok(&self.obsm)
     }
-    fn obsp(&self) -> Self::AxisArraysRef<'_> {
+    fn obsp(&self) -> Result<Self::AxisArraysRef<'_>> {
         if self.obsp.is_none() {
             let arrays =
                 new_mapping(&self.file, "obsp").and_then(|g| open_obsp(g, Some(&self.n_obs)));
@@ -718,9 +722,9 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.obsp.swap(&obsp);
             }
         }
-        &self.obsp
+        Ok(&self.obsp)
     }
-    fn varm(&self) -> Self::AxisArraysRef<'_> {
+    fn varm(&self) -> Result<Self::AxisArraysRef<'_>> {
         if self.varm.is_none() {
             let arrays =
                 new_mapping(&self.file, "varm").and_then(|g| open_varm(g, Some(&self.n_vars)));
@@ -728,9 +732,9 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.varm.swap(&varm);
             }
         }
-        &self.varm
+        Ok(&self.varm)
     }
-    fn varp(&self) -> Self::AxisArraysRef<'_> {
+    fn varp(&self) -> Result<Self::AxisArraysRef<'_>> {
         if self.varp.is_none() {
             let arrays =
                 new_mapping(&self.file, "varp").and_then(|g| open_varp(g, Some(&self.n_vars)));
@@ -738,9 +742,9 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.varp.swap(&varp);
             }
         }
-        &self.varp
+        Ok(&self.varp)
     }
-    fn layers(&self) -> Self::AxisArraysRef<'_> {
+    fn layers(&self) -> Result<Self::AxisArraysRef<'_>> {
         if self.layers.is_none() {
             let arrays = new_mapping(&self.file, "layers")
                 .and_then(|g| open_layers(g, Some(&self.n_obs), Some(&self.n_vars)));
@@ -748,7 +752,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
                 self.layers.swap(&layers);
             }
         }
-        &self.layers
+        Ok(&self.layers)
     }
 
     fn del_uns(&self) -> Result<()> {
@@ -772,12 +776,12 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
 }
 
 impl<B: Backend> AnnDataOp for AnnDataSet<B> {
-    type X = StackedArrayElem<B>;
+    type X = Option<StackedArrayElem<B>>;
     type AxisArraysRef<'a> = &'a AxisArrays<B>;
     type ElemCollectionRef<'a> = &'a ElemCollection<B>;
 
-    fn x(&self) -> Self::X {
-        self.anndatas.inner().x.clone()
+    fn x(&self) -> Result<Self::X> {
+        Ok(self.anndatas.inner()?.x.clone())
     }
 
     fn set_x_from_iter<I: Iterator<Item = D>, D: ArrayChunk>(&self, _iter: I) -> Result<()> {
@@ -792,11 +796,11 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
         bail!("cannot delete X in AnnDataSet")
     }
 
-    fn n_obs(&self) -> usize {
-        self.anndatas.inner().n_obs
+    fn n_obs(&self) -> Result<usize> {
+        Ok(self.anndatas.inner()?.n_obs)
     }
-    fn n_vars(&self) -> usize {
-        self.anndatas.inner().n_vars
+    fn n_vars(&self) -> Result<usize> {
+        Ok(self.anndatas.inner()?.n_vars)
     }
     fn set_n_obs(&self, n: usize) -> Result<()> {
         self.annotation.set_n_obs(n)
@@ -811,10 +815,10 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
     fn var_ix<'a, I: IntoIterator<Item = &'a str>>(&self, names: I) -> Result<Vec<usize>> {
         self.annotation.var_ix(names)
     }
-    fn obs_names(&self) -> DataFrameIndex {
+    fn obs_names(&self) -> Result<DataFrameIndex> {
         self.annotation.obs_names()
     }
-    fn var_names(&self) -> DataFrameIndex {
+    fn var_names(&self) -> Result<DataFrameIndex> {
         self.annotation.var_names()
     }
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()> {
@@ -843,22 +847,22 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
         self.annotation.del_var()
     }
 
-    fn uns(&self) -> Self::ElemCollectionRef<'_> {
+    fn uns(&self) -> Result<Self::ElemCollectionRef<'_>> {
         self.annotation.uns()
     }
-    fn obsm(&self) -> Self::AxisArraysRef<'_> {
+    fn obsm(&self) -> Result<Self::AxisArraysRef<'_>> {
         self.annotation.obsm()
     }
-    fn obsp(&self) -> Self::AxisArraysRef<'_> {
+    fn obsp(&self) -> Result<Self::AxisArraysRef<'_>> {
         self.annotation.obsp()
     }
-    fn varm(&self) -> Self::AxisArraysRef<'_> {
+    fn varm(&self) -> Result<Self::AxisArraysRef<'_>> {
         self.annotation.varm()
     }
-    fn varp(&self) -> Self::AxisArraysRef<'_> {
+    fn varp(&self) -> Result<Self::AxisArraysRef<'_>> {
         self.annotation.varp()
     }
-    fn layers(&self) -> Self::AxisArraysRef<'_> {
+    fn layers(&self) -> Result<Self::AxisArraysRef<'_>> {
         self.annotation.layers()
     }
 
@@ -922,14 +926,49 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
     }
 }
 
+/// Handle to one element of a collection that hasn’t been read yet.
+pub trait ElemOp {
+    /// Reads the element. Fails only when reading or converting fails.
+    fn get<D>(&self) -> Result<D>
+    where
+        D: TryFrom<Data>,
+        <D as TryFrom<Data>>::Error: Into<anyhow::Error>;
+}
+
+impl<B: Backend> ElemOp for Elem<B> {
+    fn get<D>(&self) -> Result<D>
+    where
+        D: TryFrom<Data>,
+        <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
+    {
+        self.inner()?.data()?.try_into().map_err(Into::into)
+    }
+}
+
 /// Trait for operations on element collections.
-#[expect(
-    clippy::unwrap_used,
-    reason = "iterator items can’t carry errors yet, see #84"
-)]
 pub trait ElemCollectionOp {
+    type Elem: ElemOp;
+
+    /// Names and element handles, without reading data. Returns a snapshot,
+    /// so the collection can be modified while iterating over it.
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::Elem)>>;
+
+    /// Adds an item to the collection.
+    fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()>;
+
+    /// Removes an item from the collection by key.
+    fn remove(&self, key: &str) -> Result<()>;
+
     /// Returns the keys of the collection.
-    fn keys(&self) -> Vec<String>;
+    fn keys(&self) -> Result<Vec<String>> {
+        Ok(self.elems()?.map(|(k, _)| k).collect())
+    }
+
+    /// Gets an element handle by key, without reading the data.
+    /// Override if the collection can look keys up directly.
+    fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
+        Ok(self.elems()?.find_map(|(k, e)| (k == key).then_some(e)))
+    }
 
     /// Gets an item from the collection by key.
     /// Returns `Ok(None)` if the key is not found, and `Err` if reading fails
@@ -937,136 +976,66 @@ pub trait ElemCollectionOp {
     fn get_item<D>(&self, key: &str) -> Result<Option<D>>
     where
         D: TryFrom<Data>,
-        <D as TryFrom<Data>>::Error: Into<anyhow::Error>;
+        <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
+    {
+        self.get(key)?
+            .map(|e| e.get())
+            .transpose()
+            .with_context(|| format!("key: {key}"))
+    }
 
-    fn iter_item<D>(&self) -> impl Iterator<Item = (String, D)>
+    fn iter_item<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
-        self.keys().into_iter().flat_map(|key| {
-            let data = self.get_item::<D>(&key).unwrap()?;
-            Some((key, data))
-        })
+        Ok(self.elems()?.map(|(k, e)| Ok((k, e.get()?))))
     }
 
-    fn drain<D>(&self) -> impl Iterator<Item = (String, D)>
+    fn drain<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
-        self.keys().into_iter().flat_map(|key| {
-            let data = self.get_item::<D>(&key).unwrap()?;
-            self.remove(&key).unwrap();
-            Some((key, data))
-        })
+        // fine because `elems` is a snapshot
+        Ok(self.iter_item()?.map(|item| {
+            let (key, data) = item?;
+            self.remove(&key)?;
+            Ok((key, data))
+        }))
+    }
+}
+
+impl<B: Backend> ElemCollectionOp for &ElemCollection<B> {
+    type Elem = Elem<B>;
+
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::Elem)>> {
+        let elems: Vec<_> = self.lock().as_ref().map_or_else(Vec::new, |x| {
+            x.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        });
+        Ok(elems.into_iter())
     }
 
-    /// Adds an item to the collection.
-    fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()>;
+    fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()> {
+        self.inner()?.add_data(key, data.into())
+    }
 
-    /// Removes an item from the collection by key.
-    fn remove(&self, key: &str) -> Result<()>;
+    fn remove(&self, key: &str) -> Result<()> {
+        self.inner()?.remove_data(key)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
+        Ok(self.lock().as_ref().and_then(|x| x.get(key).cloned()))
+    }
 }
 
 /// Trait for accessing arrays with multiple axes.
-#[expect(
-    clippy::unwrap_used,
-    reason = "iterator items can’t carry errors yet, see #84"
-)]
 pub trait AxisArraysOp {
     type ArrayElem: ArrayElemOp;
 
-    /// Returns the keys of the axis arrays.
-    fn keys(&self) -> Vec<String>;
-
-    /// Gets an ArrayElem object by key, without reading the data.
-    fn get(&self, key: &str) -> Option<Self::ArrayElem>;
-
-    /// Gets the array data by key.
-    fn get_item<D>(&self, key: &str) -> Result<Option<D>>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.get(key)
-            .and_then(|x| x.get().transpose())
-            .transpose()
-            .map_err(|e| e.context(format!("key: {key}")))
-    }
-
-    fn iter_item<D>(&self) -> impl Iterator<Item = (String, D)>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.keys().into_iter().flat_map(|key| {
-            let data = self.get_item::<D>(&key).unwrap()?;
-            Some((key, data))
-        })
-    }
-
-    fn iter_item_slice<'a, D, S>(&'a self, slice: S) -> impl Iterator<Item = (String, D)> + 'a
-    where
-        D: TryFrom<ArrayData> + 'a,
-        S: AsRef<[SelectInfoElem]> + 'a,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.keys().into_iter().flat_map(move |key| {
-            let data = self.get_item_slice::<D, _>(&key, slice.as_ref()).unwrap()?;
-            Some((key, data))
-        })
-    }
-
-    fn drain<D>(&self) -> impl Iterator<Item = (String, D)>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.keys().into_iter().flat_map(|key| {
-            let data = self.get_item::<D>(&key).unwrap()?;
-            self.remove(&key).unwrap();
-            Some((key, data))
-        })
-    }
-
-    fn drain_slice<'a, D, S>(&'a self, slice: S) -> impl Iterator<Item = (String, D)> + 'a
-    where
-        D: TryFrom<ArrayData> + 'a,
-        S: AsRef<[SelectInfoElem]> + 'a,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.keys().into_iter().flat_map(move |key| {
-            let data = self.get_item_slice::<D, _>(&key, slice.as_ref()).unwrap()?;
-            self.remove(&key).unwrap();
-            Some((key, data))
-        })
-    }
-
-    /// Gets a slice of the array data by key.
-    fn get_item_slice<D, S>(&self, key: &str, slice: S) -> Result<Option<D>>
-    where
-        D: TryFrom<ArrayData>,
-        S: AsRef<[SelectInfoElem]>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        self.get(key)
-            .and_then(|x| x.slice(slice).transpose())
-            .transpose()
-    }
-
-    /// Returns an iterator over the data.
-    fn get_item_iter<D>(
-        &self,
-        key: &str,
-        chunk_size: usize,
-    ) -> Option<<Self::ArrayElem as ArrayElemOp>::ArrayIter<D>>
-    where
-        D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
-    {
-        self.get(key).map(|x| x.iter(chunk_size))
-    }
+    /// Names and element handles, without reading data. Returns a snapshot,
+    /// so the collection can be modified while iterating over it.
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::ArrayElem)>>;
 
     /// Adds array data by key.
     fn add<D: Into<ArrayData>>(&self, key: &str, data: D) -> Result<()>;
@@ -1079,25 +1048,135 @@ pub trait AxisArraysOp {
 
     /// Removes data by key.
     fn remove(&self, key: &str) -> Result<()>;
+
+    /// Returns the keys of the axis arrays.
+    fn keys(&self) -> Result<Vec<String>> {
+        Ok(self.elems()?.map(|(k, _)| k).collect())
+    }
+
+    /// Gets an ArrayElem object by key, without reading the data.
+    /// Override if the collection can look keys up directly.
+    fn get(&self, key: &str) -> Result<Option<Self::ArrayElem>> {
+        Ok(self.elems()?.find_map(|(k, e)| (k == key).then_some(e)))
+    }
+
+    /// Gets the array data by key. `None` for a missing key or an empty element.
+    fn get_item<D>(&self, key: &str) -> Result<Option<D>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        Ok(self
+            .get(key)?
+            .map(|e| e.get())
+            .transpose()
+            .with_context(|| format!("key: {key}"))?
+            .flatten())
+    }
+
+    /// Gets a slice of the array data by key. `None` for a missing key or an empty element.
+    fn get_item_slice<D, S>(&self, key: &str, slice: S) -> Result<Option<D>>
+    where
+        D: TryFrom<ArrayData>,
+        S: AsRef<[SelectInfoElem]>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        Ok(self
+            .get(key)?
+            .map(|e| e.slice(slice))
+            .transpose()
+            .with_context(|| format!("key: {key}"))?
+            .flatten())
+    }
+
+    /// Iterates over the array data. Empty elements are skipped.
+    fn iter_item<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        Ok(self
+            .elems()?
+            .filter_map(|(k, e)| e.get().transpose().map(|d| d.map(|d| (k, d)))))
+    }
+
+    /// Iterates over slices of the array data. Empty elements are skipped.
+    fn iter_item_slice<'a, D, S>(
+        &'a self,
+        slice: S,
+    ) -> Result<impl Iterator<Item = Result<(String, D)>> + 'a>
+    where
+        D: TryFrom<ArrayData> + 'a,
+        S: AsRef<[SelectInfoElem]> + 'a,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        Ok(self.elems()?.filter_map(move |(k, e)| {
+            e.slice(slice.as_ref())
+                .transpose()
+                .map(|d| d.map(|d| (k, d)))
+        }))
+    }
+
+    fn drain<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        // fine because `elems` is a snapshot
+        Ok(self.iter_item()?.map(|item| {
+            let (key, data) = item?;
+            self.remove(&key)?;
+            Ok((key, data))
+        }))
+    }
+
+    fn drain_slice<'a, D, S>(
+        &'a self,
+        slice: S,
+    ) -> Result<impl Iterator<Item = Result<(String, D)>> + 'a>
+    where
+        D: TryFrom<ArrayData> + 'a,
+        S: AsRef<[SelectInfoElem]> + 'a,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        // fine because `elems` is a snapshot
+        Ok(self.iter_item_slice(slice)?.map(|item| {
+            let (key, data) = item?;
+            self.remove(&key)?;
+            Ok((key, data))
+        }))
+    }
+
+    /// Returns an iterator over chunks of the data. `None` for a missing key.
+    fn get_item_iter<D>(
+        &self,
+        key: &str,
+        chunk_size: usize,
+    ) -> Result<Option<<Self::ArrayElem as ArrayElemOp>::ArrayIter<D>>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.get(key)?.map(|x| x.iter(chunk_size)).transpose()
+    }
 }
 
 impl<B: Backend> AxisArraysOp for &AxisArrays<B> {
     type ArrayElem = ArrayElem<B>;
 
-    fn keys(&self) -> Vec<String> {
-        if self.is_empty() {
-            Vec::new()
-        } else {
-            self.inner().keys().cloned().collect()
-        }
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::ArrayElem)>> {
+        let elems: Vec<_> = self.lock().as_ref().map_or_else(Vec::new, |x| {
+            x.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        });
+        Ok(elems.into_iter())
     }
 
-    fn get(&self, key: &str) -> Option<Self::ArrayElem> {
-        self.lock().as_ref().and_then(|x| x.get(key).cloned())
+    fn get(&self, key: &str) -> Result<Option<Self::ArrayElem>> {
+        Ok(self.lock().as_ref().and_then(|x| x.get(key).cloned()))
     }
 
     fn add<D: Into<ArrayData>>(&self, key: &str, data: D) -> Result<()> {
-        self.inner().add_data(key, data)
+        self.inner()?.add_data(key, data)
     }
 
     fn add_iter<I, D>(&self, key: &str, data: I) -> Result<()>
@@ -1105,23 +1184,28 @@ impl<B: Backend> AxisArraysOp for &AxisArrays<B> {
         I: Iterator<Item = D>,
         D: ArrayChunk,
     {
-        self.inner().add_data_from_iter(key, data)
+        self.inner()?.add_data_from_iter(key, data)
     }
 
     fn remove(&self, key: &str) -> Result<()> {
-        self.inner().remove_data(key)
+        self.inner()?.remove_data(key)
     }
 }
 
 impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
     type ArrayElem = StackedArrayElem<B>;
 
-    fn keys(&self) -> Vec<String> {
-        self.data.keys().cloned().collect()
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::ArrayElem)>> {
+        let elems: Vec<_> = self
+            .data
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        Ok(elems.into_iter())
     }
 
-    fn get(&self, key: &str) -> Option<Self::ArrayElem> {
-        self.data.get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<Self::ArrayElem>> {
+        Ok(self.data.get(key).cloned())
     }
 
     fn add<D: Into<ArrayData>>(&self, _key: &str, _data: D) -> Result<()> {
@@ -1143,10 +1227,10 @@ impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
 
 /// Trait for operations on array elements.
 pub trait ArrayElemOp {
-    type ArrayIter<D>: ExactSizeIterator<Item = (D, usize, usize)>
+    type ArrayIter<D>: ExactSizeIterator<Item = Result<(D, usize, usize)>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     /// Returns whether the element contains no data.
     fn is_none(&self) -> bool;
@@ -1210,11 +1294,11 @@ pub trait ArrayElemOp {
             .transpose()
     }
 
-    /// Returns an iterator over the data.
-    fn iter<D>(&self, chunk_size: usize) -> Self::ArrayIter<D>
+    /// Returns an iterator over chunks of the data. Fails for an empty element.
+    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 }
 
 impl<B: Backend> ArrayElemOp for ArrayElem<B> {
@@ -1222,7 +1306,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         = ChunkedArrayElem<B, D>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     fn is_none(&self) -> bool {
         self.lock().is_none()
@@ -1280,21 +1364,16 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         S: AsRef<[SelectInfoElem]>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let mut lock = self.lock();
-        if let Some(elem) = lock.as_mut() {
-            elem.select(slice.as_ref())?
-                .try_into()
-                .map_err(Into::into)
-                .map(Some)
-        } else {
-            Ok(None)
-        }
+        self.lock()
+            .as_mut()
+            .map(|elem| elem.select(slice.as_ref())?.try_into().map_err(Into::into))
+            .transpose()
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Self::ArrayIter<D>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.chunked(chunk_size)
     }
@@ -1305,10 +1384,10 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         = StackedChunkedArrayElem<B, D>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     fn is_none(&self) -> bool {
-        self.0.is_none()
+        false
     }
 
     fn is_cached(&self) -> bool {
@@ -1319,15 +1398,11 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
     fn disable_cache(&self) {}
 
     fn dtype(&self) -> Option<DataType> {
-        if self.is_none() {
-            None
-        } else {
-            Some(self.elems[0].inner().dtype())
-        }
+        Some(self.deref().dtype())
     }
 
     fn shape(&self) -> Option<Shape> {
-        self.shape.clone()
+        Some(self.deref().shape().clone())
     }
 
     fn get<D>(&self) -> Result<Option<D>>
@@ -1335,7 +1410,7 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.data()
+        self.data().map(Some)
     }
 
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
@@ -1344,14 +1419,86 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         S: AsRef<[SelectInfoElem]>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.select(slice.as_ref())
+        self.select(slice.as_ref()).map(Some)
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Self::ArrayIter<D>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.chunked(chunk_size)
+    }
+}
+
+/// An optional element, e.g. the `X` of an [`AnnDataSet`] whose files have none.
+impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
+    type ArrayIter<D>
+        = T::ArrayIter<D>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
+
+    fn is_none(&self) -> bool {
+        self.as_ref().is_none_or(T::is_none)
+    }
+
+    fn is_cached(&self) -> bool {
+        self.as_ref().is_some_and(T::is_cached)
+    }
+
+    fn enable_cache(&self) {
+        if let Some(x) = self {
+            x.enable_cache();
+        }
+    }
+
+    fn disable_cache(&self) {
+        if let Some(x) = self {
+            x.disable_cache();
+        }
+    }
+
+    fn dtype(&self) -> Option<DataType> {
+        self.as_ref()?.dtype()
+    }
+
+    fn shape(&self) -> Option<Shape> {
+        self.as_ref()?.shape()
+    }
+
+    fn get<D>(&self) -> Result<Option<D>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.as_ref().map_or(Ok(None), |x| x.get())
+    }
+
+    fn take<D>(&self) -> Result<Option<D>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.as_ref().map_or(Ok(None), |x| x.take())
+    }
+
+    fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
+    where
+        D: TryFrom<ArrayData>,
+        S: AsRef<[SelectInfoElem]>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.as_ref().map_or(Ok(None), |x| x.slice(slice))
+    }
+
+    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.as_ref()
+            .context("cannot iterate over an empty element")?
+            .iter(chunk_size)
     }
 }

@@ -4,7 +4,7 @@ use crate::backend::*;
 use crate::data::ArrayConvert;
 use crate::data::{
     data_traits::*,
-    slice::{SelectInfoElem, Shape},
+    slice::{SelectInfoBounds, SelectInfoElem, Shape},
 };
 use crate::macros::arith;
 
@@ -158,10 +158,7 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> HasShape for 
 impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Selectable
     for DynSparseMatrix<T>
 {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         crate::macros::dyn_sparse_map!(self, DynSparseMatrix, select, info)
     }
 }
@@ -333,10 +330,7 @@ impl HasShape for DynIndSparseMatrix {
 }
 
 impl Selectable for DynIndSparseMatrix {
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         crate::macros::dyn_index_sparse_map!(self, DynIndSparseMatrix, select, info)
     }
 }

@@ -8,7 +8,7 @@ use crate::data::array::{
 use crate::data::data_traits::*;
 use crate::data::index::{Index, Interval};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use itertools::Itertools;
 use log::warn;
 use ndarray::{Array1, Ix1};
@@ -16,7 +16,7 @@ use polars::chunked_array::ChunkedArray;
 use polars::datatypes::DataType;
 use polars::prelude::{Column, DataFrame, Series};
 
-use super::{BackendData, SelectInfoBounds, SelectInfoElemBounds};
+use super::{BackendData, SelectInfoBounds};
 
 impl Element for DataFrame {
     fn data_type(&self) -> crate::backend::DataType {
@@ -122,31 +122,26 @@ impl HasShape for DataFrame {
 }
 
 impl Selectable for DataFrame {
-    fn select<S>(&self, info: &[S]) -> Self
+    /// Panics if `info` selects a column more than once, which [`try_select`](Selectable::try_select) rejects.
+    fn select(&self, info: &SelectInfoBounds) -> Self {
+        let (rows, cols) = (&info.as_ref()[0], &info.as_ref()[1]);
+        let columns = self.get_column_names();
+        let ridx = rows.iter().map(|x| x as u32).collect();
+        self.select(cols.iter().map(|i| columns[i].as_str()))
+            .and_then(|df| df.take(&ChunkedArray::from_vec("idx".into(), ridx)))
+            .expect("selection was checked against the shape and for duplicate columns")
+    }
+
+    fn try_select<S>(&self, info: &[S]) -> Result<Self>
     where
         S: AsRef<SelectInfoElem>,
     {
-        if info.as_ref().len() != 2 {
-            panic!("DataFrame only support 2D selection");
-        }
-        let columns = self.get_column_names();
-        let select = SelectInfoBounds::new(&info, &HasShape::shape(self));
-        let ridx = select.as_ref()[0].iter().map(|x| x as u32).collect();
-        self.select(
-            select.as_ref()[1]
-                .to_vec()
-                .into_iter()
-                .map(|i| columns[i].as_str()),
-        )
-        .unwrap_or_else(|_| panic!("Failed to select columns: {:?}", select.as_ref()[1]))
-        .take(&ChunkedArray::from_vec("idx".into(), ridx))
-        .unwrap_or_else(|_| {
-            panic!(
-                "Failed to select rows: {:?}, shape: {:?}",
-                select.as_ref()[0],
-                self.shape()
-            )
-        })
+        let bounds = SelectInfoBounds::new(&info, &HasShape::shape(self))?;
+        ensure!(
+            bounds.as_ref()[1].iter().all_unique(),
+            "cannot select a dataframe column more than once"
+        );
+        Ok(Selectable::select(self, &bounds))
     }
 }
 
@@ -178,7 +173,10 @@ impl ReadableArray for DataFrame {
         S: AsRef<SelectInfoElem>,
     {
         let columns: Vec<String> = container.get_attr("column-order")?;
-        let columns: Result<Vec<Column>> = SelectInfoElemBounds::new(&info[1], columns.len())
+        let shape = Self::get_shape(container)?;
+        let bounds = SelectInfoBounds::new(&info, &shape)?;
+        let indices: Vec<u32> = bounds.as_ref()[0].iter().map(u32::try_from).try_collect()?;
+        let columns: Vec<Column> = bounds.as_ref()[1]
             .iter()
             .map(|i| {
                 let name = &columns[i];
@@ -188,17 +186,12 @@ impl ReadableArray for DataFrame {
                     .map(DataContainer::Dataset)
                     .and_then(|x| read_series::<B>(&x))
                     .with_context(|| format!("Failed to read series: {name}"))?;
-
-                let indices: Vec<u32> = SelectInfoElemBounds::new(&info[0], series.len())
-                    .iter()
-                    .map(u32::try_from)
-                    .try_collect()?;
                 let mut series = series.take_slice(indices.as_slice())?;
                 series.rename(name.into());
-                Ok(series.into())
+                anyhow::Ok(series.into())
             })
-            .collect();
-        Ok(DataFrame::new_infer_height(columns?)?)
+            .try_collect()?;
+        Ok(DataFrame::new_infer_height(columns)?)
     }
 }
 
@@ -240,12 +233,11 @@ impl DataFrameIndex {
         self.index.into_vec()
     }
 
-    pub fn select(&self, select: &SelectInfoElem) -> Self {
-        let index = self.index.select(select);
-        Self {
+    pub fn select(&self, select: &SelectInfoElem) -> Result<Self> {
+        Ok(Self {
             index_name: self.index_name.clone(),
-            index,
-        }
+            index: self.index.select(select)?,
+        })
     }
 
     pub(crate) fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {

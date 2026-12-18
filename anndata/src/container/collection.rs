@@ -1,5 +1,4 @@
 use crate::{
-    ElemCollectionOp,
     backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers},
     container::base::*,
     data::*,
@@ -60,7 +59,7 @@ impl<B: Backend> InnerElemCollection<B> {
                 let container = data.write(&self.container, key)?;
                 self.insert(key.to_string(), container.try_into()?);
             }
-            Some(elem) => elem.inner().save(data)?,
+            Some(elem) => elem.inner()?.save(data)?,
         }
         Ok(())
     }
@@ -100,44 +99,13 @@ impl<B: Backend> DerefMut for ElemCollection<B> {
     }
 }
 
-impl<B: Backend> ElemCollectionOp for &ElemCollection<B> {
-    fn keys(&self) -> Vec<String> {
-        if self.is_empty() {
-            Vec::new()
-        } else {
-            self.inner().keys().cloned().collect()
-        }
-    }
-
-    fn get_item<D>(&self, key: &str) -> Result<Option<D>>
-    where
-        D: TryFrom<Data>,
-        <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
-    {
-        let mut lock = self.lock();
-        if let Some(elem) = lock.as_mut().and_then(|x| x.get_mut(key)) {
-            Ok(Some(elem.inner().data()?.try_into().map_err(Into::into)?))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()> {
-        self.inner().add_data(key, data.into())
-    }
-
-    fn remove(&self, key: &str) -> Result<()> {
-        self.inner().remove_data(key)
-    }
-}
-
 impl<B: Backend> ElemCollection<B> {
     pub fn empty() -> Self {
         Self(Slot::none())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.is_none() || self.inner().data.is_empty()
+        self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
     pub fn new(container: B::Group) -> Result<Self> {
@@ -306,7 +274,7 @@ impl<B: Backend> InnerAxisArrays<B> {
             self.data
                 .values()
                 .next()
-                .map_or(0, |x| x.inner().shape()[0])
+                .map_or(0, |x| x.inner().map_or(0, |x| x.shape()[0]))
         }
     }
 
@@ -341,7 +309,7 @@ impl<B: Backend> InnerAxisArrays<B> {
         if let Some(index) = self.axis_names()? {
             self.data
                 .values()
-                .try_for_each(|x| x.inner().set_index(&index))?;
+                .try_for_each(|x| x.inner()?.set_index(&index))?;
         }
         Ok(())
     }
@@ -374,13 +342,13 @@ impl<B: Backend> InnerAxisArrays<B> {
                 let elem = container.try_into()?;
                 self.insert(key.to_string(), elem);
             }
-            Some(elem) => elem.inner().save(data)?,
+            Some(elem) => elem.inner()?.save(data)?,
         }
 
         // A polars dataframe carries no index, so stamp the axis names onto the
         // one that was just written.
         if is_df && let Some(index) = self.axis_names()? {
-            self.data[key].inner().set_index(&index)?;
+            self.data[key].inner()?.set_index(&index)?;
         }
         Ok(())
     }
@@ -397,7 +365,7 @@ impl<B: Backend> InnerAxisArrays<B> {
             .with_context(|| format!("failed to write data to AxisArrays with key: '{key}'"))?;
         let elem = ArrayElem::try_from(elem)?;
 
-        let shape = { elem.inner().shape().clone() };
+        let shape = { elem.inner()?.shape().clone() };
         match self.axis {
             Axis::Row => {
                 if let Err(e) = self.dim1().and_then(|d| d.try_set(shape[0])) {
@@ -448,11 +416,11 @@ impl<B: Backend> InnerAxisArrays<B> {
                     bail!("selection dimension must be 1 for row AxisArrays");
                 }
                 self.values()
-                    .try_for_each(|x| x.inner().subset_axis(0, selection[0]))?;
+                    .try_for_each(|x| x.inner()?.subset_axis(0, selection[0]))?;
 
                 // We use try_lock here to avoid deadlock in case dim1 is shared with other structures.
                 if let Some(mut lock) = self.dim1()?.try_lock() {
-                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
+                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get())?.len());
                 }
             }
             Axis::RowColumn => {
@@ -460,12 +428,12 @@ impl<B: Backend> InnerAxisArrays<B> {
                     bail!("selection dimension must be 2 for row/column AxisArrays");
                 }
                 self.values()
-                    .try_for_each(|x| x.inner().subset(selection))?;
+                    .try_for_each(|x| x.inner()?.subset(selection))?;
                 if let Some(mut lock) = self.dim1()?.try_lock() {
-                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
+                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get())?.len());
                 }
                 if let Some(mut lock) = self.dim2()?.try_lock() {
-                    lock.set(SelectInfoElemBounds::new(selection[1], lock.get()).len());
+                    lock.set(SelectInfoElemBounds::new(selection[1], lock.get())?.len());
                 }
             }
             Axis::Pairwise => {
@@ -474,13 +442,13 @@ impl<B: Backend> InnerAxisArrays<B> {
                 }
                 self.values().try_for_each(|x| {
                     let full = SelectInfoElem::full();
-                    let mut slice: SmallVec<[_; 3]> = smallvec![&full; x.inner().shape().ndim()];
+                    let mut slice: SmallVec<[_; 3]> = smallvec![&full; x.inner()?.shape().ndim()];
                     slice[0] = selection[0];
                     slice[1] = selection[0];
-                    x.inner().subset(slice.as_slice())
+                    x.inner()?.subset(slice.as_slice())
                 })?;
                 if let Some(mut lock) = self.dim1()?.try_lock() {
-                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get()).len());
+                    lock.set(SelectInfoElemBounds::new(selection[0], lock.get())?.len());
                 }
             }
         }
@@ -523,7 +491,7 @@ impl<B: Backend> AxisArrays<B> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.is_none() || self.inner().data.is_empty()
+        self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
     pub fn new(
@@ -538,8 +506,8 @@ impl<B: Backend> AxisArrays<B> {
         // Get shapes of arrays
         let shapes = data
             .values()
-            .map(|v| v.inner().shape().clone())
-            .collect::<Vec<_>>();
+            .map(|v| anyhow::Ok(v.inner()?.shape().clone()))
+            .collect::<Result<Vec<_>>>()?;
 
         // Check if shapes of arrays conform to axis
         ensure!(
@@ -648,16 +616,15 @@ impl<B: Backend> StackedAxisArrays<B> {
             return Ok(Self::empty(axis));
         }
 
-        ensure!(
-            arrays.iter().all(|x| x.inner().axis == axis),
-            "Axis mismatch"
-        );
+        for x in &arrays {
+            ensure!(x.inner()?.axis == axis, "Axis mismatch");
+        }
 
         let shared_keys: HashSet<String> = arrays
             .iter()
-            .map(|x| x.inner().keys().cloned().collect::<HashSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap_or(HashSet::new());
+            .map(|x| anyhow::Ok(x.inner()?.keys().cloned().collect::<HashSet<_>>()))
+            .process_results(|sets| sets.reduce(|a, b| a.intersection(&b).cloned().collect()))?
+            .unwrap_or_default();
 
         let mut ignore_keys = Vec::new();
         let data = shared_keys
@@ -665,7 +632,7 @@ impl<B: Backend> StackedAxisArrays<B> {
             .flat_map(|k| {
                 let elems = arrays
                     .iter()
-                    .map(|x| x.inner().get(&k).cloned())
+                    .map(|x| x.lock().as_ref()?.get(&k).cloned())
                     .collect::<Option<_>>();
                 if let Some(Ok(arr)) = elems.map(StackedArrayElem::new) {
                     Some((k, arr))

@@ -44,7 +44,7 @@ fn test_read_mtx() {
             let reader = MMReader::from_path(&mtx).unwrap();
             let reader = if sorted { reader.is_sorted() } else { reader };
             reader.finish(&adata).unwrap();
-            let x: CsMatI<f64, i64, u64> = adata.x().get().unwrap().unwrap();
+            let x: CsMatI<f64, i64, u64> = adata.x().unwrap().get().unwrap().unwrap();
             assert_eq!(x, expected, "sorted={sorted}");
         }
     });
@@ -185,13 +185,13 @@ fn test_concat_sparse_outer() {
             .set_var_names(vec!["b".to_string(), "c".to_string()].into())
             .unwrap();
         // layers must be aligned to the joined vars like X
-        adata1.layers().add("counts", x1).unwrap();
-        adata2.layers().add("counts", x2).unwrap();
+        adata1.layers().unwrap().add("counts", x1).unwrap();
+        adata2.layers().unwrap().add("counts", x2).unwrap();
         // obsp must be combined block-diagonally
         let p1 = CsMatI::<i64, i64, u64>::new((2, 2), vec![0, 1, 2], vec![1, 0], vec![6, 7]);
         let p2 = CsMatI::<i64, i64, u64>::new((1, 1), vec![0, 1], vec![0], vec![8]);
-        adata1.obsp().add("conn", p1).unwrap();
-        adata2.obsp().add("conn", p2).unwrap();
+        adata1.obsp().unwrap().add("conn", p1).unwrap();
+        adata2.obsp().unwrap().add("conn", p2).unwrap();
 
         concat::<_, _, String>(&[adata1, adata2], JoinType::Outer, None, None, &output).unwrap();
 
@@ -202,12 +202,18 @@ fn test_concat_sparse_outer() {
             vec![1, 2, 3, 4, 5],
         );
         assert_eq!(
-            output.x().get::<CsMatI<i64, i64, u64>>().unwrap().unwrap(),
+            output
+                .x()
+                .unwrap()
+                .get::<CsMatI<i64, i64, u64>>()
+                .unwrap()
+                .unwrap(),
             expected
         );
         assert_eq!(
             output
                 .layers()
+                .unwrap()
                 .get_item::<CsMatI<i64, i64, u64>>("counts")
                 .unwrap()
                 .unwrap(),
@@ -218,6 +224,7 @@ fn test_concat_sparse_outer() {
         assert_eq!(
             output
                 .obsp()
+                .unwrap()
                 .get_item::<CsMatI<i64, i64, u64>>("conn")
                 .unwrap()
                 .unwrap(),
@@ -248,11 +255,14 @@ fn test_split_sparse() {
         let split = adata
             .split_obs_by::<H5, _>(&keys, dir.join("split"))
             .unwrap();
-        let expected_a = x.select(&[SelectInfoElem::from(vec![0, 1, 3]), SelectInfoElem::full()]);
+        let expected_a = x
+            .try_select(&[SelectInfoElem::from(vec![0, 1, 3]), SelectInfoElem::full()])
+            .unwrap();
 
         assert_eq!(
             split["A"]
                 .x()
+                .unwrap()
                 .get::<CsMatI<i64, i64, u64>>()
                 .unwrap()
                 .unwrap(),
@@ -365,6 +375,7 @@ fn test_write_config_reaches_sparse_path() {
         let reopened = AnnData::<H5>::open(H5::open(&path).unwrap()).unwrap();
         let back = reopened
             .x()
+            .unwrap()
             .get::<CsMatI<f64, i32, u64>>()
             .unwrap()
             .unwrap();

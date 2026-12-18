@@ -1,4 +1,5 @@
 use crate::data::array::slice::{SelectInfoElem, SliceBounds};
+use anyhow::Result;
 
 use indexmap::IndexMap;
 use itertools::Itertools;
@@ -76,16 +77,16 @@ impl Index {
         }
     }
 
-    pub fn select(&self, select: &SelectInfoElem) -> Self {
-        match SelectInfoElemBounds::new(select, self.len()) {
-            SelectInfoElemBounds::Slice(slice) if slice.step == 1 => {
+    pub fn select(&self, select: &SelectInfoElem) -> Result<Self> {
+        Ok(match SelectInfoElemBounds::new(select, self.len())? {
+            SelectInfoElemBounds::Slice(slice) if slice.step == 1 && slice.start < slice.end => {
                 self.slice(slice.start, slice.end)
             }
             bounds => {
                 let vec = self.clone().into_vec();
                 bounds.iter().map(|i| vec[i].clone()).collect()
             }
-        }
+        })
     }
 
     pub fn into_vec(self) -> Vec<String> {
@@ -554,7 +555,7 @@ mod tests {
         .collect();
 
         assert_eq!(index.len(), 101);
-        assert_eq!(index, index.select(&(0..101).into()));
+        assert_eq!(index, index.select(&(0..101).into()).unwrap());
         assert_eq!(
             [(
                 "2",
@@ -567,7 +568,7 @@ mod tests {
             )]
             .into_iter()
             .collect::<Index>(),
-            index.select(&(88..97).into()),
+            index.select(&(88..97).into()).unwrap(),
         );
     }
 
@@ -599,8 +600,8 @@ mod tests {
 
             prop_assert!(i.iter().enumerate().all(|(idx, x)| i.get_index(&x).unwrap() == idx));
 
-            let out_len = SelectInfoElemBounds::new(&slice, n).len();
-            let i_slice = i.select(&slice);
+            let out_len = SelectInfoElemBounds::new(&slice, n).unwrap().len();
+            let i_slice = i.select(&slice).unwrap();
             prop_assert_eq!(i_slice.len(), out_len);
             prop_assert_eq!(i_slice.len(), i_slice.into_vec().len());
         });

@@ -29,7 +29,7 @@ impl PyElem {
         self.0.disable_cache();
     }
 
-    fn is_scalar(&self) -> bool {
+    fn is_scalar(&self) -> Result<bool> {
         self.0.is_scalar()
     }
 
@@ -76,7 +76,7 @@ impl PyArrayElem {
 
     /// Shape of array.
     #[getter]
-    fn shape(&self) -> Vec<usize> {
+    fn shape(&self) -> Result<Vec<usize>> {
         self.0.shape()
     }
 
@@ -123,7 +123,7 @@ impl PyArrayElem {
     /// -------
     /// An iterator, of which the elements are matrices.
     #[pyo3(text_signature = "($self, chunk_size)")]
-    pub fn chunked(&self, chunk_size: usize) -> PyChunkedArray {
+    pub fn chunked(&self, chunk_size: usize) -> Result<PyChunkedArray> {
         self.0.chunked(chunk_size)
     }
 
@@ -211,11 +211,11 @@ impl PyAxisArrays {
     /// -------
     /// List[str]
     #[pyo3(text_signature = "($self)")]
-    pub fn keys(&self) -> Vec<String> {
+    pub fn keys(&self) -> Result<Vec<String>> {
         self.0.keys()
     }
 
-    fn __contains__(&self, key: &str) -> bool {
+    fn __contains__(&self, key: &str) -> Result<bool> {
         self.0.contains(key)
     }
 
@@ -284,11 +284,11 @@ impl<T: ElemCollectionTrait + 'static> From<T> for PyElemCollection {
 
 #[pymethods]
 impl PyElemCollection {
-    pub fn keys(&self) -> Vec<String> {
+    pub fn keys(&self) -> Result<Vec<String>> {
         self.0.keys()
     }
 
-    fn __contains__(&self, key: &str) -> bool {
+    fn __contains__(&self, key: &str) -> Result<bool> {
         self.0.contains(key)
     }
 
@@ -323,10 +323,11 @@ impl PyChunkedArray {
         slf
     }
 
-    fn __next__(mut slf: PyRefMut<Self>) -> Option<(PyArrayData, usize, usize)> {
+    fn __next__(mut slf: PyRefMut<Self>) -> Result<Option<(PyArrayData, usize, usize)>> {
         slf.0
             .next()
-            .map(|(data, start, end)| (data.into(), start, end))
+            .map(|chunk| chunk.map(|(data, start, end)| (data.into(), start, end)))
+            .transpose()
     }
 }
 
