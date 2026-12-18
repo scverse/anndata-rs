@@ -10,6 +10,7 @@ use crate::macros::arith;
 
 use crate::data::{DynArray, DynScalar};
 use anyhow::{Context, Result, bail};
+use itertools::Itertools;
 use ndarray::{Array1, ArrayD};
 use num::ToPrimitive;
 use sprs::{CsMatI, SpIndex};
@@ -408,13 +409,12 @@ impl ReadableArray for DynIndSparseMatrix {
 impl Stackable for DynIndSparseMatrix {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
+        // Matrices from different files can have different index types: use the first one's.
         macro_rules! fun {
             ($variant:ident, $first:expr) => {
-                DynSparseMatrix::vstack(iter.map(|x| match x {
-                    DynIndSparseMatrix::$variant(x) => x,
-                    _ => panic!("all matrices must have the same index type"),
-                }))
-                .map(DynIndSparseMatrix::$variant)
+                iter.map(DynSparseMatrix::try_from)
+                    .process_results(|x| DynSparseMatrix::vstack(x))?
+                    .map(DynIndSparseMatrix::$variant)
             };
         }
         let first = iter.peek().context("Cannot stack empty iterator")?;

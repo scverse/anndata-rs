@@ -47,6 +47,24 @@ impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> DynCsrN
     }
 }
 
+impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> TryFrom<DynSparseMatrix<I>>
+    for DynCsrNonCanonical<I>
+{
+    type Error = anyhow::Error;
+    fn try_from(value: DynSparseMatrix<I>) -> Result<Self> {
+        ensure!(
+            value.is_csr(),
+            "cannot convert a CSC matrix to DynCsrNonCanonical"
+        );
+        macro_rules! fun {
+            ($variant:ident, $mat:expr) => {
+                DynCsrNonCanonical::$variant($mat.into())
+            };
+        }
+        Ok(crate::macros::dyn_map!(value, DynSparseMatrix, fun))
+    }
+}
+
 macro_rules! impl_noncanonicalcsr_traits {
     ($($from_type:ty, $to_type:ident),*) => {
         $(

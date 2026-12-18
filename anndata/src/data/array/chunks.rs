@@ -5,6 +5,7 @@ use crate::{ArrayElem, Selectable};
 use super::{CsrNonCanonical, DynCsrNonCanonical, DynIndSparseMatrix, DynSparseMatrix};
 use crate::backend::get_default_write_config;
 use anyhow::{Context, Result, bail};
+use itertools::Itertools;
 use ndarray::{Array, Array1, ArrayD, ArrayView1, RemoveAxis};
 use num::ToPrimitive;
 use sprs::{CsMatI, SpIndex};
@@ -219,27 +220,13 @@ impl ArrayChunk for ArrayData {
             ArrayData::Array(_) => {
                 DynArray::write_by_chunk(iter.map(|x| x.try_into().unwrap()), location, name)
             }
-            // shortcut: the first chunk picks the writer, so mixing canonical and
-            // non-canonical CSR chunks panics. Upgrade if chunked reads of files with
-            // duplicate indices need to be rewritten.
-            ArrayData::CsrNonCanonical(_) => DynCsrNonCanonical::write_by_chunk(
-                iter.map(|x| {
-                    x.try_into()
-                        .expect("cannot mix non-canonical and canonical CSR chunks")
-                }),
-                location,
-                name,
-            ),
-            ArrayData::CsrMatrix(_) | ArrayData::CscMatrix(_) => {
-                DynIndSparseMatrix::write_by_chunk(
-                    iter.map(|x| {
-                        x.try_into()
-                            .expect("all sparse chunks must be canonical and of one layout")
-                    }),
-                    location,
-                    name,
-                )
-            }
+            // Chunks of one file can be canonical or not, and both are written the same way.
+            ArrayData::CsrMatrix(_) | ArrayData::CsrNonCanonical(_) => iter
+                .map(DynCsrNonCanonical::try_from)
+                .process_results(|x| DynCsrNonCanonical::write_by_chunk(x, location, name))?,
+            ArrayData::CscMatrix(_) => iter
+                .map(DynIndSparseMatrix::try_from)
+                .process_results(|x| DynIndSparseMatrix::write_by_chunk(x, location, name))?,
             ArrayData::DataFrame(_) => todo!(),
         }
     }
@@ -350,21 +337,9 @@ impl ArrayChunk for DynIndSparseMatrix {
         B: Backend,
         G: GroupOp<B>,
     {
-        let mut iter = iter.peekable();
-        macro_rules! fun {
-            ($variant:ident, $first:expr) => {
-                DynSparseMatrix::write_by_chunk(
-                    iter.map(|x| match x {
-                        DynIndSparseMatrix::$variant(x) => x,
-                        _ => panic!("all chunks must have the same index type"),
-                    }),
-                    location,
-                    name,
-                )
-            };
-        }
-        let first = iter.peek().context("input iterator is empty")?;
-        crate::macros::dyn_index_map!(first, DynIndSparseMatrix, fun)
+        // The writer stores i64 indices anyway, so chunks may have any index type.
+        iter.map(DynSparseMatrix::<i64>::try_from)
+            .process_results(|x| DynSparseMatrix::write_by_chunk(x, location, name))?
     }
 }
 

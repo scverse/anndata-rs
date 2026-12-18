@@ -277,6 +277,10 @@ def test_noncanonical_csr(tmp_path, backend):
     adata.X = csr
     adata.obs = pl.DataFrame({"a": [1, 2, 3, 4, 5]})
     assert_csr_equal(csr, adata.X[:])
+    # chunks of one row: only row 1 has duplicates, so the others read as canonical
+    chunked = h5ad(tmp_path)
+    adata.write(chunked, backend=backend, chunk_size=1)
+    assert_csr_equal(csr, read(chunked, backed=None, backend=backend).X)
     adata.close()
 
     if backend == "hdf5":
