@@ -2,7 +2,10 @@ pub mod bench;
 mod common;
 pub use common::*;
 
-use anndata::backend::{AttributeOp, DataContainer, DatasetOp, GroupOp, ScalarType, StoreOp};
+use anndata::backend::{
+    AttributeOp, DataContainer, DatasetOp, GroupOp, ScalarType, StoreOp, WriteConfig,
+    get_default_write_config, set_default_write_config,
+};
 use anndata::concat::{JoinType, concat};
 use anndata::data::{DataFrameIndex, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem};
 use anndata::{data::CsrNonCanonical, *};
@@ -299,7 +302,14 @@ pub fn test_sparse_edge_cases<B: Backend>() {
             indices.iter().map(|&x| x as u64).collect(),
             data,
         );
+        // one element per block, so the converted indices are written in several blocks
+        let config = get_default_write_config();
+        set_default_write_config(WriteConfig {
+            block_size: Some(1.into()),
+            ..config.clone()
+        });
         adata2.set_x(&sparse).unwrap();
+        set_default_write_config(config);
 
         let read_back = adata2.x().get::<CsMatI<f64, u64, u64>>().unwrap().unwrap();
         assert_eq!(read_back, sparse);

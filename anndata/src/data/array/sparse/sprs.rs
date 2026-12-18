@@ -600,12 +600,23 @@ fn write_as<B: Backend, I: BackendData + SpIndex, J: BackendData + num::FromPrim
     let config = get_default_write_config();
     if I::DTYPE == J::DTYPE {
         group.new_array_dataset(name, data.into(), config)?;
-    } else {
-        let data: Vec<J> = data
+        return Ok(());
+    }
+    // Convert one storage block (a Zarr shard) at a time, so only a block is ever copied.
+    let config = config.for_shape(&[data.len()]);
+    let dataset = group.new_empty_dataset::<J>(name, &data.len().into(), config)?;
+    let block = dataset
+        .write_block_shape()
+        .map_or(data.len(), |b| b[0])
+        .max(1);
+    for (i, chunk) in data.chunks(block).enumerate() {
+        let start = i * block;
+        let chunk: Vec<J> = chunk
             .iter()
             .map(|x| J::from_usize(x.index()).expect("checked by caller"))
             .collect();
-        group.new_array_dataset(name, data.into(), config)?;
+        let selection = [SelectInfoElem::from(start..start + chunk.len())];
+        dataset.write_array_slice(ndarray::Array1::from(chunk).into(), &selection)?;
     }
     Ok(())
 }

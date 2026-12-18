@@ -32,6 +32,28 @@ impl Default for WriteConfig {
     }
 }
 
+impl WriteConfig {
+    /// Fill in the block size and drop compression for tiny arrays, given the dataset's shape.
+    pub(crate) fn for_shape(self, shape: &[usize]) -> Self {
+        let block_size = self.block_size.unwrap_or_else(|| {
+            if shape.len() == 1 {
+                shape[0].min(16384).into()
+            } else {
+                shape.iter().map(|&x| x.min(128)).collect::<Vec<_>>().into()
+            }
+        });
+        let compression = if shape.iter().product::<usize>() > 128 {
+            self.compression
+        } else {
+            None
+        };
+        Self {
+            compression,
+            block_size: Some(block_size),
+        }
+    }
+}
+
 thread_local! {
     static DEFAULT_WRITE_CONFIG: RefCell<WriteConfig> = RefCell::new(WriteConfig::default());
 }
@@ -113,23 +135,8 @@ pub trait GroupOp<B: Backend + ?Sized> {
         Dim: Dimension,
     {
         let shape = arr.shape();
-        let block_size = config.block_size.unwrap_or_else(|| {
-            if shape.len() == 1 {
-                shape[0].min(16384).into()
-            } else {
-                shape.iter().map(|&x| x.min(128)).collect()
-            }
-        });
-        let compression = if arr.len() > 128 {
-            config.compression
-        } else {
-            None
-        };
-        let new_config = WriteConfig {
-            compression,
-            block_size: Some(block_size),
-        };
-        let dataset = self.new_empty_dataset::<D>(name, &shape.into(), new_config)?;
+        let config = config.for_shape(shape);
+        let dataset = self.new_empty_dataset::<D>(name, &shape.into(), config)?;
         dataset.write_array(arr)?;
         Ok(dataset)
     }
@@ -170,6 +177,12 @@ pub trait DatasetOp<B: Backend + ?Sized> {
     fn dtype(&self) -> Result<ScalarType>;
     fn shape(&self) -> Shape;
     fn reshape(&mut self, shape: &Shape) -> Result<()>;
+
+    /// The shape of the blocks the dataset is stored in, each best written in one call.
+    /// `None` if the whole dataset is best written in one call.
+    fn write_block_shape(&self) -> Option<Shape> {
+        None
+    }
 
     fn write_array_slice<S, T, D>(&self, arr: CowArray<'_, T, D>, selection: &[S]) -> Result<()>
     where

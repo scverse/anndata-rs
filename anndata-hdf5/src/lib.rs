@@ -252,6 +252,10 @@ impl DatasetOp<H5> for H5Dataset {
         hdf5::Container::shape(self).into()
     }
 
+    fn write_block_shape(&self) -> Option<Shape> {
+        self.chunk().map(Into::into)
+    }
+
     fn reshape(&mut self, shape: &Shape) -> Result<()> {
         Ok(Dataset::resize(self, shape.as_ref())?)
     }
