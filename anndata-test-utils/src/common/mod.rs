@@ -274,7 +274,7 @@ fn dense_array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> + use<
 }
 
 /// Generate a random matrix in triplet format with `nnz` distinct positions
-fn rand_coo<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> TriMatI<T, i64>
+fn rand_coo<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> TriMatI<T, i32>
 where
     T: Clone + SampleUniform,
 {
@@ -284,13 +284,13 @@ where
         .cartesian_product(0..ncol)
         .choose_multiple(&mut rng, nnz)
         .into_iter()
-        .map(|(r, c)| (r as i64, c as i64))
+        .map(|(r, c)| (r as i32, c as i32))
         .unzip();
     TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values)
 }
 
 /// Generate a random compressed sparse row matrix
-pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
+pub fn rand_csr<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i32, u64>
 where
     T: Clone + Add<Output = T> + SampleUniform,
 {
@@ -298,7 +298,7 @@ where
 }
 
 /// Generate a random compressed sparse column matrix
-pub fn rand_csc<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i64, u64>
+pub fn rand_csc<T>(nrow: usize, ncol: usize, nnz: usize, low: T, high: T) -> CsMatI<T, i32, u64>
 where
     T: Clone + Add<Output = T> + SampleUniform,
 {
@@ -388,12 +388,12 @@ pub fn array_select(arr: &ArrayData, select: &[SelectInfoElem]) -> ArrayData {
     }
     match arr {
         ArrayData::Array(x) => ArrayData::Array(each_variant!(x, DynArray, dense_select)),
-        ArrayData::CsrMatrix(DynIndSparseMatrix::I64(x))
-        | ArrayData::CscMatrix(DynIndSparseMatrix::I64(x)) => {
-            DynIndSparseMatrix::I64(each_variant!(x, DynSparseMatrix, sparse_select)).into()
+        ArrayData::CsrMatrix(DynIndSparseMatrix::I32(x))
+        | ArrayData::CscMatrix(DynIndSparseMatrix::I32(x)) => {
+            DynIndSparseMatrix::I32(each_variant!(x, DynSparseMatrix, sparse_select)).into()
         }
         _ => unimplemented!(
-            "the strategies only generate dense arrays and i64-indexed sparse matrices"
+            "the strategies only generate dense arrays and i32-indexed sparse matrices"
         ),
     }
 }

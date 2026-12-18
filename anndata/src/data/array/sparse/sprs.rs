@@ -9,8 +9,7 @@ use sprs::{CompressedStorage, CsMatI, SpIndex};
 use crate::{
     HasShape, Readable, ReadableArray, Selectable, Writable, WritableArray,
     backend::{
-        AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, ScalarType,
-        get_default_write_config,
+        AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, get_default_write_config,
     },
     data::{
         DynArray, Element, MetaData, SelectInfo, SelectInfoElem, SelectInfoElemBounds, Shape,
@@ -567,23 +566,23 @@ impl<N: BackendData, T: BackendData + SpIndex> Writable for CsMatI<N, T, u64> {
             &group,
             self.indptr().as_slice().unwrap(),
             self.indices(),
-            self.inner_dims(),
+            self.rows().max(self.cols()),
         )?;
         Ok(crate::backend::DataContainer::Group(group))
     }
 }
 
-/// Write `indptr` and `indices` with one dtype scipy supports, like anndata does:
-/// `i64` if the indices are `i64` or don't fit in `i32`, `i32` otherwise.
+/// Write `indptr` and `indices` with one dtype, narrowed like scipy's `get_index_dtype`:
+/// `i32` if the largest dimension and `nnz` fit in it, `i64` otherwise.
 pub(super) fn write_indptr_indices<B: Backend, I: BackendData + SpIndex>(
     group: &B::Group,
     indptr: &[u64],
     indices: &[I],
-    inner_dim: usize,
+    max_dim: usize,
 ) -> anyhow::Result<()> {
     let fits = |n: usize| i32::try_from(n).is_ok();
     let nnz = indptr.last().map_or(0, |&n| n.index());
-    if I::DTYPE != ScalarType::I64 && fits(inner_dim.saturating_sub(1)) && fits(nnz) {
+    if fits(max_dim) && fits(nnz) {
         write_as::<B, _, i32>(group, "indptr", indptr)?;
         write_as::<B, _, i32>(group, "indices", indices)
     } else {

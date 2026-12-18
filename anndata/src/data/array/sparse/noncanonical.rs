@@ -341,7 +341,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData> Writable for CsrNonCanonica
             &group,
             &self.offsets,
             &self.indices,
-            self.num_cols,
+            self.num_cols.max(self.offsets.len().saturating_sub(1)),
         )?;
         Ok(DataContainer::Group(group))
     }
