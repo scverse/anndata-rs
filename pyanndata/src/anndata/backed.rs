@@ -2,11 +2,11 @@ use crate::anndata::PyAnnData;
 use crate::container::{
     PyArrayElem, PyAxisArrays, PyChunkedArray, PyDataFrameElem, PyElemCollection,
 };
-use crate::data::{PyArrayData, PyData, isinstance_of_pandas, to_select_elem};
+use crate::data::{PyArrayData, PyData, isinstance_of_pandas};
 
 use anndata::container::Slot;
 use anndata::data::{DataFrameIndex, SelectInfoElem, SelectInfoElemBounds};
-use anndata::{self, ArrayElemOp, AxisArraysOp, Data, ElemCollectionOp, Selectable};
+use anndata::{self, ArrayElemOp, Selectable};
 use anndata::{AnnDataOp, ArrayData, Backend};
 use anndata_hdf5::H5;
 use anyhow::{Result, bail};
@@ -17,7 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::path::PathBuf;
 
-use super::get_backend;
+use super::{
+    copy_axis_arrays, copy_uns, extract_strings, get_backend, parse_partial, select_by_names,
+};
 
 /** An annotated data matrix.
 
@@ -104,57 +106,11 @@ impl AnnData {
     }
 
     fn select_obs(&self, ix: &Bound<'_, PyAny>) -> PyResult<SelectInfoElem> {
-        let from_iter = ix
-            .try_iter()
-            .and_then(|iter| {
-                iter.map(|x| x.unwrap().extract::<String>())
-                    .collect::<PyResult<Vec<_>>>()
-            })
-            .map(|names| {
-                let index = self.0.obs_names();
-                names
-                    .into_iter()
-                    .map(|name| {
-                        index
-                            .get_index(&name)
-                            .unwrap_or_else(|| panic!("Unknown obs name: {name}"))
-                    })
-                    .collect::<Vec<_>>()
-            });
-
-        if let Ok(indices) = from_iter {
-            Ok(indices.into())
-        } else {
-            let n = self.n_obs();
-            to_select_elem(ix, n)
-        }
+        select_by_names(ix, || self.0.obs_names(), self.n_obs())
     }
 
     fn select_var(&self, ix: &Bound<'_, PyAny>) -> PyResult<SelectInfoElem> {
-        let from_iter = ix
-            .try_iter()
-            .and_then(|iter| {
-                iter.map(|x| x.unwrap().extract::<String>())
-                    .collect::<PyResult<Vec<_>>>()
-            })
-            .map(|names| {
-                let index = self.0.var_names();
-                names
-                    .into_iter()
-                    .map(|name| {
-                        index
-                            .get_index(&name)
-                            .unwrap_or_else(|| panic!("Unknown var name: {name}"))
-                    })
-                    .collect::<Vec<_>>()
-            });
-
-        if let Ok(indices) = from_iter {
-            Ok(indices.into())
-        } else {
-            let n = self.n_vars();
-            to_select_elem(ix, n)
-        }
+        select_by_names(ix, || self.0.var_names(), self.n_vars())
     }
 }
 
@@ -426,10 +382,12 @@ impl AnnData {
         backend: Option<&str>,
     ) -> Result<Option<Bound<'py, PyAny>>> {
         let i = obs_indices
-            .map(|x| self.select_obs(x).unwrap())
+            .map(|x| self.select_obs(x))
+            .transpose()?
             .unwrap_or(SelectInfoElem::full());
         let j = var_indices
-            .map(|x| self.select_var(x).unwrap())
+            .map(|x| self.select_var(x))
+            .transpose()?
             .unwrap_or(SelectInfoElem::full());
         self.0.subset(py, &[i, j], out, inplace, backend)
     }
@@ -557,17 +515,7 @@ impl AnnData {
         partial: Option<Bound<PyAny>>,
         chunk_size: Option<usize>,
     ) -> Result<()> {
-        let partial = partial.map(|p| {
-            let mut set = HashSet::new();
-            if let Ok(s) = p.extract::<String>() {
-                set.insert(s);
-            } else {
-                p.try_iter().unwrap().for_each(|x| {
-                    set.insert(x.unwrap().extract::<String>().unwrap());
-                })
-            }
-            set
-        });
+        let partial = parse_partial(partial)?;
         self.0.write(filename, backend, partial, chunk_size)
     }
 
@@ -601,17 +549,7 @@ impl AnnData {
         partial: Option<Bound<PyAny>>,
         chunk_size: Option<usize>,
     ) -> Result<Self> {
-        let partial = partial.map(|p| {
-            let mut set = HashSet::new();
-            if let Ok(s) = p.extract::<String>() {
-                set.insert(s);
-            } else {
-                p.try_iter().unwrap().for_each(|x| {
-                    set.insert(x.unwrap().extract::<String>().unwrap());
-                })
-            }
-            set
-        });
+        let partial = parse_partial(partial)?;
         self.0.copy(filename, backend, partial, chunk_size)
     }
 
@@ -635,17 +573,7 @@ impl AnnData {
         py: Python<'py>,
         partial: Option<Bound<PyAny>>,
     ) -> Result<PyAnnData<'py>> {
-        let partial = partial.map(|p| {
-            let mut set = HashSet::new();
-            if let Ok(s) = p.extract::<String>() {
-                set.insert(s);
-            } else {
-                p.try_iter().unwrap().for_each(|x| {
-                    set.insert(x.unwrap().extract::<String>().unwrap());
-                })
-            }
-            set
-        });
+        let partial = parse_partial(partial)?;
         self.0.to_memory(py, partial)
     }
 
@@ -764,17 +692,12 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
     }
 
     fn obs_ix(&self, index: Bound<'_, PyAny>) -> Result<Vec<usize>> {
-        let bounds: Vec<_> = index.try_iter()?.map(|x| x.unwrap()).collect();
-        self.adata
-            .inner()
-            .obs_ix(bounds.iter().map(|x| x.extract::<&str>().unwrap()))
+        let names = extract_strings(&index)?;
+        self.adata.inner().obs_ix(names.iter().map(String::as_str))
     }
 
     fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
-        let obs_names: Result<DataFrameIndex> = names
-            .try_iter()?
-            .map(|x| Ok(x?.extract::<String>()?))
-            .collect();
+        let obs_names: Result<DataFrameIndex> = Ok(extract_strings(&names)?.into());
         self.adata.inner().set_obs_names(obs_names?)
     }
 
@@ -783,17 +706,12 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
     }
 
     fn var_ix(&self, index: Bound<'_, PyAny>) -> Result<Vec<usize>> {
-        let bounds: Vec<_> = index.try_iter()?.map(|x| x.unwrap()).collect();
-        self.adata
-            .inner()
-            .var_ix(bounds.iter().map(|x| x.extract::<&str>().unwrap()))
+        let names = extract_strings(&index)?;
+        self.adata.inner().var_ix(names.iter().map(String::as_str))
     }
 
     fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
-        let var_names: Result<DataFrameIndex> = names
-            .try_iter()?
-            .map(|x| Ok(x?.extract::<String>()?))
-            .collect();
+        let var_names: Result<DataFrameIndex> = Ok(extract_strings(&names)?.into());
         self.adata.inner().set_var_names(var_names?)
     }
 
@@ -1037,78 +955,24 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
                     adata.set_var(inner.read_var()?.select_axis(0, &slice[1]))?;
                 }
             }
-            {
-                // Set uns
-                inner.uns().keys().into_iter().try_for_each(|k| {
-                    adata
-                        .uns()
-                        .add(&k, inner.uns().get_item::<Data>(&k)?.unwrap())
-                })?;
-            }
-            {
-                // Set obsm
-                inner.obsm().keys().into_iter().try_for_each(|k| {
-                    adata.obsm().add(
-                        &k,
-                        inner
-                            .obsm()
-                            .get(&k)
-                            .unwrap()
-                            .slice_axis::<ArrayData, _>(0, &slice[0])?
-                            .unwrap(),
-                    )
-                })?;
-            }
-            {
-                // Set obsp
-                inner.obsp().keys().into_iter().try_for_each(|k| {
-                    let elem = inner.obsp().get(&k).unwrap();
-                    let n = elem.shape().unwrap().ndim();
-                    let mut select = vec![SelectInfoElem::full(); n];
-                    select[0] = slice[0].clone();
-                    select[1] = slice[0].clone();
-                    let data = elem.slice::<ArrayData, _>(select)?.unwrap();
-                    adata.obsp().add(&k, data)
-                })?;
-            }
-            {
-                // Set varm
-                inner.varm().keys().into_iter().try_for_each(|k| {
-                    adata.varm().add(
-                        &k,
-                        inner
-                            .varm()
-                            .get(&k)
-                            .unwrap()
-                            .slice_axis::<ArrayData, _>(0, &slice[1])?
-                            .unwrap(),
-                    )
-                })?;
-            }
-            {
-                // Set varp
-                inner.varp().keys().into_iter().try_for_each(|k| {
-                    let elem = inner.varp().get(&k).unwrap();
-                    let n = elem.shape().unwrap().ndim();
-                    let mut select = vec![SelectInfoElem::full(); n];
-                    select[0] = slice[1].clone();
-                    select[1] = slice[1].clone();
-                    let data = elem.slice::<ArrayData, _>(select)?.unwrap();
-                    adata.varp().add(&k, data)
-                })?;
-            }
-            {
-                // Set layers
-                inner.layers().keys().into_iter().try_for_each(|k| {
-                    let elem = inner.layers().get(&k).unwrap();
-                    let n = elem.shape().unwrap().ndim();
-                    let mut select = vec![SelectInfoElem::full(); n];
-                    select[0] = slice[0].clone();
-                    select[1] = slice[1].clone();
-                    let data = elem.slice::<ArrayData, _>(select)?.unwrap();
-                    adata.layers().add(&k, data)
-                })?;
-            }
+            copy_uns(inner.uns(), adata.uns())?;
+            copy_axis_arrays(inner.obsm(), adata.obsm(), [Some(&slice[0]), None])?;
+            copy_axis_arrays(
+                inner.obsp(),
+                adata.obsp(),
+                [Some(&slice[0]), Some(&slice[0])],
+            )?;
+            copy_axis_arrays(inner.varm(), adata.varm(), [Some(&slice[1]), None])?;
+            copy_axis_arrays(
+                inner.varp(),
+                adata.varp(),
+                [Some(&slice[1]), Some(&slice[1])],
+            )?;
+            copy_axis_arrays(
+                inner.layers(),
+                adata.layers(),
+                [Some(&slice[0]), Some(&slice[1])],
+            )?;
             Ok(Some(adata.into_pyobject(py)?.into_any()))
         }
     }

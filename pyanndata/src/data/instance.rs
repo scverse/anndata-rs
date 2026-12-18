@@ -1,63 +1,32 @@
-use pyo3::{PyResult, prelude::*, types::PyType};
+use pyo3::{PyResult, prelude::*};
 
-pub fn isinstance_of_csr<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("scipy.sparse")?
-            .getattr("csr_matrix")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+/// Check if `obj` is an instance of `module.name`.
+fn isinstance_of(obj: &Bound<'_, PyAny>, module: &str, name: &str) -> PyResult<bool> {
+    obj.is_instance(&obj.py().import(module)?.getattr(name)?)
 }
 
-pub fn isinstance_of_csc<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("scipy.sparse")?
-            .getattr("csc_matrix")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+pub fn isinstance_of_csr(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "scipy.sparse", "csr_matrix")
 }
 
-pub fn isinstance_of_arr<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("numpy")?
-            .getattr("ndarray")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+pub fn isinstance_of_csc(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "scipy.sparse", "csc_matrix")
 }
 
-pub fn isinstance_of_pyanndata<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("anndata")?
-            .getattr("AnnData")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+pub fn isinstance_of_arr(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "numpy", "ndarray")
 }
 
-pub fn isinstance_of_pandas<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("pandas")?
-            .getattr("DataFrame")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+pub fn isinstance_of_pyanndata(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "anndata", "AnnData")
 }
 
-pub fn isinstance_of_polars<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
-    obj.is_instance(
-        obj.py()
-            .import("polars")?
-            .getattr("DataFrame")?
-            .cast::<PyType>()
-            .unwrap(),
-    )
+pub fn isinstance_of_pandas(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "pandas", "DataFrame")
+}
+
+pub fn isinstance_of_polars(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    isinstance_of(obj, "polars", "DataFrame")
 }
 
 pub fn is_none_slice<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {

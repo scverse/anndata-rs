@@ -6,7 +6,7 @@ use crate::data::{
     array::slice::{SelectInfoElem, Shape},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use ndarray::ArrayD;
 use serde_json::Value;
 
@@ -53,6 +53,17 @@ pub trait Element {
     fn metadata(&self) -> MetaData;
 }
 
+/// Peek at the first item's scalar type, to dispatch on it.
+pub(crate) fn peek_scalar_type<T: Element>(
+    iter: &mut std::iter::Peekable<impl Iterator<Item = T>>,
+) -> Result<crate::backend::ScalarType> {
+    iter.peek()
+        .context("input iterator is empty")?
+        .data_type()
+        .scalar_type()
+        .context("expected array data with a scalar type")
+}
+
 impl<T> Element for &T
 where
     T: Element,
@@ -87,8 +98,11 @@ pub trait Writable: Element {
     fn overwrite<B: Backend>(&self, container: DataContainer<B>) -> Result<DataContainer<B>> {
         let file = container.store()?;
         let path = container.path();
-        let group = file.open_group(path.parent().unwrap().to_str().unwrap())?;
-        let name = path.file_name().unwrap().to_str().unwrap();
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            bail!("cannot overwrite the root group");
+        };
+        let group = file.open_group(parent.to_str().context("non-UTF-8 path")?)?;
+        let name = name.to_str().context("non-UTF-8 path")?;
         group.delete(name)?;
         self.write(&group, name)
     }

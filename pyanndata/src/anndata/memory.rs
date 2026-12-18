@@ -14,6 +14,8 @@ use pyo3::prelude::*;
 use pyo3::types::IntoPyDict;
 use pyo3_polars::PyDataFrame;
 use std::collections::HashSet;
+
+use super::{copy_axis_arrays, copy_uns};
 use std::ops::Deref;
 
 pub struct PyAnnData<'py>(Bound<'py, PyAny>);
@@ -81,52 +83,24 @@ impl<'py> PyAnnData<'py> {
             adata.set_var(inner.read_var()?)?;
         }
 
-        if partial.is_empty() || partial.contains("uns") {
-            inner.uns().keys().into_iter().try_for_each(|k| {
-                adata
-                    .uns()
-                    .add(&k, inner.uns().get_item::<Data>(&k)?.unwrap())
-            })?;
+        let wants = |field: &str| partial.is_empty() || partial.contains(field);
+        if wants("uns") {
+            copy_uns(inner.uns(), adata.uns())?;
         }
-
-        if partial.is_empty() || partial.contains("obsm") {
-            inner.obsm().keys().into_iter().try_for_each(|k| {
-                adata
-                    .obsm()
-                    .add(&k, inner.obsm().get_item::<ArrayData>(&k)?.unwrap())
-            })?;
+        if wants("obsm") {
+            copy_axis_arrays(inner.obsm(), adata.obsm(), [None, None])?;
         }
-
-        if partial.is_empty() || partial.contains("obsp") {
-            inner.obsp().keys().into_iter().try_for_each(|k| {
-                adata
-                    .obsp()
-                    .add(&k, inner.obsp().get_item::<ArrayData>(&k)?.unwrap())
-            })?;
+        if wants("obsp") {
+            copy_axis_arrays(inner.obsp(), adata.obsp(), [None, None])?;
         }
-
-        if partial.is_empty() || partial.contains("varm") {
-            inner.varm().keys().into_iter().try_for_each(|k| {
-                adata
-                    .varm()
-                    .add(&k, inner.varm().get_item::<ArrayData>(&k)?.unwrap())
-            })?;
+        if wants("varm") {
+            copy_axis_arrays(inner.varm(), adata.varm(), [None, None])?;
         }
-
-        if partial.is_empty() || partial.contains("varp") {
-            inner.varp().keys().into_iter().try_for_each(|k| {
-                adata
-                    .varp()
-                    .add(&k, inner.varp().get_item::<ArrayData>(&k)?.unwrap())
-            })?;
+        if wants("varp") {
+            copy_axis_arrays(inner.varp(), adata.varp(), [None, None])?;
         }
-
-        if partial.is_empty() || partial.contains("layers") {
-            inner.layers().keys().into_iter().try_for_each(|k| {
-                adata
-                    .layers()
-                    .add(&k, inner.layers().get_item::<ArrayData>(&k)?.unwrap())
-            })?;
+        if wants("layers") {
+            copy_axis_arrays(inner.layers(), adata.layers(), [None, None])?;
         }
 
         Ok(adata)
@@ -234,13 +208,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
     }
 
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()> {
-        if self
-            .getattr("obs")?
-            .getattr("empty")?
-            .cast()
-            .unwrap()
-            .is_true()
-        {
+        if self.getattr("obs")?.getattr("empty")?.is_truthy()? {
             let py = self.py();
             let df = py.import("pandas")?.call_method(
                 "DataFrame",
@@ -254,13 +222,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         Ok(())
     }
     fn set_var_names(&self, index: DataFrameIndex) -> Result<()> {
-        if self
-            .getattr("var")?
-            .getattr("empty")?
-            .cast()
-            .unwrap()
-            .is_true()
-        {
+        if self.getattr("var")?.getattr("empty")?.is_truthy()? {
             let py = self.py();
             let df = py.import("pandas")?.call_method(
                 "DataFrame",
@@ -275,10 +237,10 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
     }
 
     fn obs_ix<'a, I: IntoIterator<Item = &'a str>>(&self, _names: I) -> Result<Vec<usize>> {
-        todo!()
+        bail!("obs_ix is not supported for in-memory AnnData yet")
     }
     fn var_ix<'a, I: IntoIterator<Item = &'a str>>(&self, _names: I) -> Result<Vec<usize>> {
-        todo!()
+        bail!("var_ix is not supported for in-memory AnnData yet")
     }
 
     fn read_obs(&self) -> Result<DataFrame> {

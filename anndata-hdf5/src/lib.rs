@@ -223,7 +223,7 @@ fn create_scalar_data<D: BackendData>(group: &Group, name: &str, data: &D) -> Re
         }
         DynScalar::String(x) => {
             let dataset = group.new_dataset::<VarLenUnicode>().create(name)?;
-            dataset.write_scalar(&x.parse::<VarLenUnicode>().unwrap())?;
+            dataset.write_scalar(&x.parse::<VarLenUnicode>()?)?;
             Ok(dataset)
         }
     }
@@ -317,7 +317,7 @@ impl DatasetOp<H5> for H5Dataset {
             }
             return Ok(arr.into_dimensionality::<D>()?);
         }
-        let (select, _) = into_selection(selection, self.shape());
+        let (select, _) = into_selection(selection, self.shape())?;
 
         macro_rules! read_slice_typed {
             ($ty:ty) => {
@@ -361,7 +361,7 @@ impl DatasetOp<H5> for H5Dataset {
             T: H5Type + Clone,
             S: AsRef<SelectInfoElem>,
         {
-            let (select, _) = into_selection(selection, container.shape());
+            let (select, _) = into_selection(selection, container.shape())?;
             container
                 .deref()
                 .write_slice(&arr.as_standard_layout(), select)?;
@@ -381,7 +381,7 @@ impl DatasetOp<H5> for H5Dataset {
             DynCowArray::F64(x) => write_array_impl(self, x, selection),
             DynCowArray::Bool(x) => write_array_impl(self, x, selection),
             DynCowArray::String(x) => {
-                let data: Array<VarLenUnicode, _> = x.map(|x| x.parse().unwrap());
+                let data = to_varlen_unicode(x.view())?;
                 write_array_impl(self, data.into(), selection)
             }
         }
@@ -498,31 +498,7 @@ impl AttributeOp<H5> for H5Group {
     }
 
     fn new_json_attr(&mut self, name: &str, value: &Value) -> Result<()> {
-        match value {
-            Value::Null => Ok(()),
-            Value::Bool(b) => write_scalar_attr(self, name, *b),
-            Value::Number(n) => n
-                .as_u64()
-                .map(|i| write_scalar_attr(self, name, i))
-                .or_else(|| n.as_i64().map(|i| write_scalar_attr(self, name, i)))
-                .or_else(|| n.as_f64().map(|i| write_scalar_attr(self, name, i)))
-                .expect("number cannot be converted to u64, i64 or f64"),
-            Value::String(s) => write_scalar_attr(self, name, s.clone()),
-            Value::Array(_) => json_to_ndarray(value, |x| x.as_i64())?
-                .map(|x| write_array_attr(self, name, &x))
-                .or_else(|| {
-                    json_to_ndarray(value, |x| x.as_f64())
-                        .unwrap()
-                        .map(|x| write_array_attr(self, name, &x))
-                })
-                .or_else(|| {
-                    json_to_ndarray(value, |x| x.as_str().map(|s| s.to_string()))
-                        .unwrap()
-                        .map(|x| write_array_attr(self, name, &x))
-                })
-                .expect("array cannot be converted to i64, f64 or string"),
-            Value::Object(_) => bail!("attributes of object type are not supported"),
-        }
+        write_json_attr(self, name, value)
     }
 
     fn get_json_attr(&self, name: &str) -> Result<Value> {
@@ -544,31 +520,7 @@ impl AttributeOp<H5> for H5Dataset {
     }
 
     fn new_json_attr(&mut self, name: &str, value: &Value) -> Result<()> {
-        match value {
-            Value::Null => Ok(()),
-            Value::Bool(b) => write_scalar_attr(self, name, *b),
-            Value::Number(n) => n
-                .as_u64()
-                .map(|i| write_scalar_attr(self, name, i))
-                .or_else(|| n.as_i64().map(|i| write_scalar_attr(self, name, i)))
-                .or_else(|| n.as_f64().map(|i| write_scalar_attr(self, name, i)))
-                .expect("number cannot be converted to u64, i64 or f64"),
-            Value::String(s) => write_scalar_attr(self, name, s.clone()),
-            Value::Array(_) => json_to_ndarray(value, |x| x.as_i64())?
-                .map(|x| write_array_attr(self, name, &x))
-                .or_else(|| {
-                    json_to_ndarray(value, |x| x.as_f64())
-                        .unwrap()
-                        .map(|x| write_array_attr(self, name, &x))
-                })
-                .or_else(|| {
-                    json_to_ndarray(value, |x| x.as_str().map(|s| s.to_string()))
-                        .unwrap()
-                        .map(|x| write_array_attr(self, name, &x))
-                })
-                .expect("array cannot be converted to i64, f64 or string"),
-            Value::Object(_) => bail!("attributes of object type are not supported"),
-        }
+        write_json_attr(self, name, value)
     }
 
     fn get_json_attr(&self, name: &str) -> Result<Value> {
@@ -583,6 +535,42 @@ impl AttributeOp<H5> for H5Dataset {
 ///////////////////////////////////////////////////////////////////////////////
 /// Auxiliary functions
 ///////////////////////////////////////////////////////////////////////////////
+fn write_json_attr(loc: &Location, name: &str, value: &Value) -> Result<()> {
+    match value {
+        Value::Null => Ok(()),
+        Value::Bool(b) => write_scalar_attr(loc, name, *b),
+        Value::Number(n) => {
+            if let Some(i) = n.as_u64() {
+                write_scalar_attr(loc, name, i)
+            } else if let Some(i) = n.as_i64() {
+                write_scalar_attr(loc, name, i)
+            } else if let Some(f) = n.as_f64() {
+                write_scalar_attr(loc, name, f)
+            } else {
+                bail!("number {n} cannot be converted to u64, i64 or f64")
+            }
+        }
+        Value::String(s) => write_scalar_attr(loc, name, s.clone()),
+        Value::Array(_) => {
+            if let Some(x) = json_to_ndarray(value, Value::as_i64)? {
+                write_array_attr(loc, name, &x)
+            } else if let Some(x) = json_to_ndarray(value, Value::as_f64)? {
+                write_array_attr(loc, name, &x)
+            } else if let Some(x) = json_to_ndarray(value, |x| x.as_str().map(str::to_string))? {
+                write_array_attr(loc, name, &x)
+            } else {
+                bail!("array cannot be converted to i64, f64 or string")
+            }
+        }
+        Value::Object(_) => bail!("attributes of object type are not supported"),
+    }
+}
+
+fn to_varlen_unicode<D: Dimension>(x: ArrayView<String, D>) -> Result<Array<VarLenUnicode, D>> {
+    let data: Vec<VarLenUnicode> = x.iter().map(|s| s.parse()).collect::<Result<_, _>>()?;
+    Ok(Array::from_shape_vec(x.raw_dim(), data)?)
+}
+
 fn read_scalar_attr(loc: &Location, name: &str) -> Result<Value> {
     let attr = loc.attr(name)?;
     let result = match attr.dtype()?.to_descriptor()? {
@@ -603,11 +591,7 @@ fn read_array_attr(loc: &Location, name: &str) -> Result<Value> {
     let result = match attr.dtype()?.to_descriptor()? {
         TypeDescriptor::VarLenUnicode | TypeDescriptor::VarLenAscii => {
             let arr = attr.read::<VarLenUnicode, IxDyn>()?;
-            let shape = arr.raw_dim();
-            let vec = arr.into_raw_vec_and_offset().0;
-            let strings: Vec<String> = vec.into_iter().map(|s| s.to_string()).collect();
-            let arr_string = Array::from_shape_vec(shape, strings).unwrap();
-            ndarray_to_json(&arr_string)
+            ndarray_to_json(&arr.map(|s| s.to_string()))
         }
         TypeDescriptor::Boolean => ndarray_to_json(&attr.read::<bool, IxDyn>()?),
         TypeDescriptor::Unsigned(_) => ndarray_to_json(&attr.read::<u64, IxDyn>()?),
@@ -640,7 +624,7 @@ where
         DynCowArray::Bool(x) => loc.new_attr_builder().with_data(x.view()).create(name)?,
         DynCowArray::String(x) => {
             let data: Array<VarLenUnicode, Dim> =
-                x.map(|x| x.parse().unwrap()).into_dimensionality()?;
+                to_varlen_unicode(x.view())?.into_dimensionality()?;
             loc.new_attr_builder().with_data(data.view()).create(name)?
         }
     };
@@ -662,7 +646,7 @@ fn write_scalar_attr<D: BackendData>(loc: &Location, name: &str, value: D) -> Re
         DynScalar::F64(x) => loc.new_attr::<f64>().create(name)?.write_scalar(&x)?,
         DynScalar::Bool(x) => loc.new_attr::<bool>().create(name)?.write_scalar(&x)?,
         DynScalar::String(x) => {
-            let value_: VarLenUnicode = x.parse().unwrap();
+            let value_: VarLenUnicode = x.parse()?;
             loc.new_attr::<VarLenUnicode>()
                 .create(name)?
                 .write_scalar(&value_)?
@@ -671,23 +655,23 @@ fn write_scalar_attr<D: BackendData>(loc: &Location, name: &str, value: D) -> Re
     Ok(())
 }
 
-fn into_selection<S, E>(selection: S, shape: Shape) -> (Selection, Shape)
+fn into_selection<S, E>(selection: S, shape: Shape) -> Result<(Selection, Shape)>
 where
     S: AsRef<[E]>,
     E: AsRef<SelectInfoElem>,
 {
     if selection.as_ref().iter().all(|x| x.as_ref().is_full()) {
-        (Selection::All, shape)
-    } else {
-        let bounded_selection = SelectInfoBounds::new(&selection, &shape);
-        let out_shape = bounded_selection.out_shape();
-        if let Some(idx) = bounded_selection.try_into_indices() {
-            (Selection::from(idx), out_shape)
-        } else {
-            let slice: SliceInfo<_, _, _> = bounded_selection.try_into().unwrap();
-            (Selection::try_from(slice).unwrap(), out_shape)
-        }
+        return Ok((Selection::All, shape));
     }
+    let bounded_selection = SelectInfoBounds::new(&selection, &shape);
+    let out_shape = bounded_selection.out_shape();
+    let selection = if let Some(idx) = bounded_selection.try_into_indices() {
+        Selection::from(idx)
+    } else {
+        let slice: SliceInfo<_, _, _> = bounded_selection.try_into()?;
+        Selection::try_from(slice)?
+    };
+    Ok((selection, out_shape))
 }
 
 fn json_to_ndarray<F, T>(json: &Value, f: F) -> Result<Option<ArrayD<T>>>

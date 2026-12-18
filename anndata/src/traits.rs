@@ -1117,7 +1117,7 @@ impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
     }
 
     fn add<D: Into<ArrayData>>(&self, _key: &str, _data: D) -> Result<()> {
-        todo!()
+        bail!("adding data to stacked AxisArrays is not supported yet")
     }
 
     fn add_iter<I, D>(&self, _key: &str, _data: I) -> Result<()>
@@ -1125,11 +1125,11 @@ impl<B: Backend> AxisArraysOp for &StackedAxisArrays<B> {
         I: Iterator<Item = D>,
         D: ArrayChunk,
     {
-        todo!()
+        bail!("adding data to stacked AxisArrays is not supported yet")
     }
 
     fn remove(&self, _key: &str) -> Result<()> {
-        todo!()
+        bail!("removing data from stacked AxisArrays is not supported yet")
     }
 }
 

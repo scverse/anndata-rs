@@ -221,7 +221,7 @@ impl GroupOp<Zarr> for ZarrStore {
 
     /// Delete a group or dataset.
     fn delete(&self, name: &str) -> Result<()> {
-        self.inner.erase_prefix(&str_to_prefix(name))?;
+        self.inner.erase_prefix(&str_to_prefix(name)?)?;
         Ok(())
     }
 
@@ -235,31 +235,35 @@ impl GroupOp<Zarr> for ZarrStore {
     }
 }
 
+impl ZarrGroup {
+    /// The store path of the child node `name`.
+    fn child_path(&self, name: &str) -> Result<String> {
+        let path = self.group.path().as_path().join(name);
+        Ok(path.to_str().context("non-UTF-8 path")?.to_owned())
+    }
+}
+
 impl GroupOp<Zarr> for ZarrGroup {
     fn list(&self) -> Result<Vec<String>> {
-        let current_path = str_to_prefix(self.group.path().as_str());
-        let result = self
-            .store
+        let current_path = str_to_prefix(self.group.path().as_str())?;
+        self.store
             .list_dir(&current_path.as_str().try_into()?)?
             .prefixes()
             .iter()
             .map(|x| {
                 x.as_str()
                     .strip_prefix(current_path.as_str())
-                    .unwrap()
-                    .strip_suffix("/")
-                    .unwrap()
-                    .to_owned()
+                    .and_then(|x| x.strip_suffix("/"))
+                    .map(str::to_owned)
+                    .with_context(|| format!("unexpected child prefix {x}"))
             })
-            .collect();
-        Ok(result)
+            .collect()
     }
 
     /// Create a new group.
     fn new_group(&self, name: &str) -> Result<<Zarr as Backend>::Group> {
-        let path = self.group.path().as_path().join(name);
         let group = zarrs::group::GroupBuilder::new()
-            .build(self.store.inner.clone(), path.to_str().unwrap())?;
+            .build(self.store.inner.clone(), &self.child_path(name)?)?;
         group.store_metadata()?;
         Ok(ZarrGroup {
             group,
@@ -269,8 +273,7 @@ impl GroupOp<Zarr> for ZarrGroup {
 
     /// Open an existing group.
     fn open_group(&self, name: &str) -> Result<<Zarr as Backend>::Group> {
-        let path = self.group.path().as_path().join(name);
-        let group = zarrs::group::Group::open(self.store.inner.clone(), path.to_str().unwrap())?;
+        let group = zarrs::group::Group::open(self.store.inner.clone(), &self.child_path(name)?)?;
         Ok(ZarrGroup {
             group,
             store: self.store.clone(),
@@ -284,10 +287,9 @@ impl GroupOp<Zarr> for ZarrGroup {
         shape: &Shape,
         config: WriteConfig,
     ) -> Result<<Zarr as Backend>::Dataset> {
-        let path = self.group.path().as_path().join(name);
         let array = new_empty_dataset_helper::<T, _>(
             self.store.inner.clone(),
-            path.to_str().unwrap(),
+            &self.child_path(name)?,
             shape,
             config,
         )?;
@@ -301,8 +303,7 @@ impl GroupOp<Zarr> for ZarrGroup {
     }
 
     fn open_dataset(&self, name: &str) -> Result<<Zarr as Backend>::Dataset> {
-        let path = self.group.path().as_path().join(name);
-        let array = zarrs::array::Array::open(self.store.inner.clone(), path.to_str().unwrap())?;
+        let array = zarrs::array::Array::open(self.store.inner.clone(), &self.child_path(name)?)?;
         let cache = zarrs::array::ArrayShardedReadableExtCache::new(&array);
         Ok(ZarrDataset {
             dataset: array,
@@ -314,21 +315,13 @@ impl GroupOp<Zarr> for ZarrGroup {
     /// Delete a group or dataset.
     fn delete(&self, name: &str) -> Result<()> {
         let path = format!("{}/{}", self.group.path().as_str(), name);
-        self.store.erase_prefix(&str_to_prefix(&path))?;
+        self.store.erase_prefix(&str_to_prefix(&path)?)?;
         Ok(())
     }
 
     /// Check if a group or dataset exists.
     fn exists(&self, name: &str) -> Result<bool> {
-        let path = self
-            .group
-            .path()
-            .as_path()
-            .join(name)
-            .as_os_str()
-            .to_str()
-            .unwrap()
-            .try_into()?;
+        let path = self.child_path(name)?.as_str().try_into()?;
         Ok(zarrs::node::node_exists(&self.store.inner, &path)?)
     }
 }
@@ -478,7 +471,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
                         &zarrs::array::CodecOptions::default(),
                     )?
                     .into_dimensionality::<D>()?;
-                Ok(select(arr.view(), selection))
+                select(arr.view(), selection)
             }
         }
 
@@ -539,7 +532,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
                     arr.as_standard_layout().into_owned(),
                 )?;
             } else {
-                panic!("Not implemented");
+                bail!("writing to a non-contiguous selection is not supported yet");
             }
             Ok(())
         }
@@ -561,7 +554,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
     }
 }
 
-fn select<'a, S, T, D>(arr: ArrayView<'a, T, D>, info: &[S]) -> Array<T, D>
+fn select<'a, S, T, D>(arr: ArrayView<'a, T, D>, info: &[S]) -> Result<Array<T, D>>
 where
     S: AsRef<SelectInfoElem>,
     T: Clone,
@@ -588,15 +581,15 @@ where
     for (axis, idx) in picks {
         out = out.select(Axis(axis), idx);
     }
-    out.into_dimensionality::<D>().unwrap()
+    Ok(out.into_dimensionality::<D>()?)
 }
 
-fn str_to_prefix(s: &str) -> StorePrefix {
+fn str_to_prefix(s: &str) -> Result<StorePrefix> {
     if s.is_empty() {
-        StorePrefix::root()
+        Ok(StorePrefix::root())
     } else {
         let s = s.trim_matches('/').to_string();
-        StorePrefix::new((s + "/").as_str()).unwrap()
+        Ok(StorePrefix::new((s + "/").as_str())?)
     }
 }
 
@@ -694,14 +687,14 @@ fn new_empty_dataset_helper<T: BackendData, S: ?Sized>(
     let array = if let Some(fixed_size) = datatype.fixed_size()
         && use_sharding
     {
-        let element_size = u64::try_from(fixed_size).expect("element size does not fit into u64");
+        let element_size = u64::try_from(fixed_size)?;
         let shard_shape = compute_shard_shape(
             &chunk_size,
             element_size,
             shape
                 .iter()
-                .map(|e| u64::try_from(*e).unwrap())
-                .collect::<Vec<_>>()
+                .map(|e| u64::try_from(*e))
+                .collect::<Result<Vec<_>, _>>()?
                 .as_slice(),
         );
 

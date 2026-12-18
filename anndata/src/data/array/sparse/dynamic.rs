@@ -8,6 +8,7 @@ use crate::data::{
 };
 use crate::macros::arith;
 
+use crate::data::data_traits::peek_scalar_type;
 use crate::data::{DynArray, DynScalar};
 use anyhow::{Context, Result, bail};
 use itertools::Itertools;
@@ -212,15 +213,12 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Stackable
 {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .context("Cannot stack empty iterator")?
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                CsMatI::<$ty, T, u64>::vstack(iter.map(|x| x.try_into().unwrap())).map(Into::into)
+                iter.map(TryInto::try_into)
+                    .process_results(|x| CsMatI::<$ty, T, u64>::vstack(x))?
+                    .map(Into::into)
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)

@@ -12,7 +12,7 @@ use crate::{
 };
 
 use crate::backend::get_default_write_config;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use ndarray::{Array, Array1, ArrayD, ArrayView, Axis, Dimension, RemoveAxis, SliceInfoElem};
 use polars::series::Series;
 use std::collections::HashMap;
@@ -118,17 +118,18 @@ impl<T: Clone, D: Dimension> Selectable for Array<T, D> {
             })
         }
         .into_dimensionality::<D>()
-        .unwrap()
+        .expect("selection keeps the number of dimensions")
     }
 }
 
 impl<T: Clone, D: RemoveAxis> Stackable for Array<T, D> {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
-        iter.reduce(|mut this, other| {
-            this.append(Axis(0), other.view()).unwrap();
-            this
-        })
-        .ok_or_else(|| anyhow!("Cannot vstack empty iterator"))
+        let mut iter = iter;
+        let mut this = iter.next().context("Cannot vstack empty iterator")?;
+        for other in iter {
+            this.append(Axis(0), other.view())?;
+        }
+        Ok(this)
     }
 }
 
@@ -278,7 +279,7 @@ impl Readable for CategoricalArray {
         let group = container.as_group()?;
         let codes: ArrayD<i32> = group.open_dataset("codes")?.read_array_cast()?;
         let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as u32) });
-        let categories = group.open_dataset("categories")?.read_array().unwrap();
+        let categories = group.open_dataset("categories")?.read_array()?;
         Ok(CategoricalArray { codes, categories })
     }
 }
@@ -308,7 +309,9 @@ impl<T: BackendData + num::ToPrimitive + Clone, D: Dimension + RemoveAxis> Array
 {
     fn sum(&self) -> f64 {
         self.iter()
-            .map(|x| <f64 as NumCast>::from(x.clone()).unwrap())
+            .map(|x| {
+                <f64 as NumCast>::from(x.clone()).expect("primitive numbers always convert to f64")
+            })
             .sum()
     }
 
@@ -320,19 +323,25 @@ impl<T: BackendData + num::ToPrimitive + Clone, D: Dimension + RemoveAxis> Array
                 self.ndim()
             );
         }
-        let arr = self.map(|x| <f64 as NumCast>::from(x.clone()).unwrap());
+        let arr = self.map(|x| {
+            <f64 as NumCast>::from(x.clone()).expect("primitive numbers always convert to f64")
+        });
         Ok(Array::sum_axis(&arr, axis)?.into_dyn())
     }
 
     fn min(&self) -> f64 {
         self.iter()
-            .map(|x| <f64 as NumCast>::from(x.clone()).unwrap())
+            .map(|x| {
+                <f64 as NumCast>::from(x.clone()).expect("primitive numbers always convert to f64")
+            })
             .fold(f64::INFINITY, f64::min)
     }
 
     fn max(&self) -> f64 {
         self.iter()
-            .map(|x| <f64 as NumCast>::from(x.clone()).unwrap())
+            .map(|x| {
+                <f64 as NumCast>::from(x.clone()).expect("primitive numbers always convert to f64")
+            })
             .fold(f64::NEG_INFINITY, f64::max)
     }
 }

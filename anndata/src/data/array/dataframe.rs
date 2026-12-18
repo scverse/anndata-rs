@@ -9,6 +9,7 @@ use crate::data::data_traits::*;
 use crate::data::index::{Index, Interval};
 
 use anyhow::{Context, Result, bail};
+use itertools::Itertools;
 use log::warn;
 use ndarray::{Array1, Ix1};
 use polars::chunked_array::ChunkedArray;
@@ -151,12 +152,14 @@ impl Selectable for DataFrame {
 
 impl Stackable for DataFrame {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
-        Ok(iter
-            .reduce(|mut a, b| {
-                a.vstack_mut(&b).unwrap();
-                a
-            })
-            .unwrap_or(Self::empty()))
+        let mut iter = iter;
+        let Some(mut a) = iter.next() else {
+            return Ok(Self::empty());
+        };
+        for b in iter {
+            a.vstack_mut(&b)?;
+        }
+        Ok(a)
     }
 }
 
@@ -188,8 +191,8 @@ impl ReadableArray for DataFrame {
 
                 let indices: Vec<u32> = SelectInfoElemBounds::new(&info[0], series.len())
                     .iter()
-                    .map(|x| x.try_into().unwrap())
-                    .collect();
+                    .map(u32::try_from)
+                    .try_collect()?;
                 let mut series = series.take_slice(indices.as_slice())?;
                 series.rename(name.into());
                 Ok(series.into())
@@ -434,7 +437,7 @@ fn read_cat_as_series<B: Backend>(container: &DataContainer<B>) -> Result<Series
     let group = container.as_group()?;
     let codes: Array1<i32> = group.open_dataset("codes")?.read_array_cast()?;
     let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as usize) });
-    let categories = group.open_dataset("categories")?.read_dyn_array().unwrap();
+    let categories = group.open_dataset("categories")?.read_dyn_array()?;
 
     macro_rules! fun {
         ($variant:ident, $value:expr) => {

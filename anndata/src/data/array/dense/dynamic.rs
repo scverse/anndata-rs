@@ -7,7 +7,9 @@ use crate::{
     macros::arith,
 };
 
+use crate::data::data_traits::peek_scalar_type;
 use anyhow::{Context, Result, bail, ensure};
+use itertools::Itertools;
 use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, arr0};
 use paste::paste;
 use polars::series::Series;
@@ -284,15 +286,12 @@ impl Selectable for DynArray {
 impl Stackable for DynArray {
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self> {
         let mut iter = iter.peekable();
-        let dtype = iter
-            .peek()
-            .unwrap()
-            .data_type()
-            .scalar_type()
-            .expect("Dyn* types always have a scalar type");
+        let dtype = peek_scalar_type(&mut iter)?;
         macro_rules! fun {
             ($ty:ty) => {
-                ArrayD::<$ty>::vstack(iter.map(|x| x.try_into().unwrap())).map(Into::into)
+                iter.map(TryInto::try_into)
+                    .process_results(|x| ArrayD::<$ty>::vstack(x))?
+                    .map(Into::into)
             };
         }
         crate::macros::dyn_match!(dtype, ScalarType, fun)

@@ -4,7 +4,7 @@ use crate::backend::{
 };
 use crate::data::{SelectInfoElem, Shape};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use itertools::Itertools;
 use num::Integer;
 use num::traits::{FromPrimitive, ToPrimitive};
@@ -98,14 +98,14 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
                 .map(|(i, (x, y))| {
                     if i == axis {
                         let s = *x + *y;
-                        (s, (*x..s).into())
+                        Ok((s, (*x..s).into()))
                     } else if x == y || *x == 0 {
-                        (*y, (0..*y).into())
+                        Ok((*y, (0..*y).into()))
                     } else {
-                        panic!("Cannot concatenate arrays of different shapes");
+                        bail!("Cannot concatenate arrays of different shapes");
                     }
                 })
-                .unzip();
+                .process_results(|x| x.unzip())?;
             let new_size = new_size.into();
             self.check_or_grow(&new_size, 10000)?;
             self.dataset
@@ -312,8 +312,8 @@ where
 
     // Check that the first and last offsets conform to the specification
     {
-        let first_offset_ok = indptr.first().unwrap().to_usize().unwrap() == 0;
-        let last_offset_ok = indptr.last().unwrap().to_usize().unwrap() == indices.len();
+        let first_offset_ok = indptr.first().and_then(|x| x.to_usize()) == Some(0);
+        let last_offset_ok = indptr.last().and_then(|x| x.to_usize()) == Some(indices.len());
         if !first_offset_ok || !last_offset_ok {
             return Err(InvalidOffsetFirstLast);
         }
@@ -327,10 +327,12 @@ where
     let mut has_unsorted_entries = false;
     {
         for lane_idx in 0..nrows {
-            let range_start = indptr[lane_idx].to_usize().unwrap();
-            let range_end = indptr[lane_idx + 1].to_usize().unwrap();
-
             // Test that major offsets are monotonically increasing
+            let (Some(range_start), Some(range_end)) =
+                (indptr[lane_idx].to_usize(), indptr[lane_idx + 1].to_usize())
+            else {
+                return Err(NonmonotonicOffsets);
+            };
             if range_start > range_end || range_end > indices.len() {
                 return Err(NonmonotonicOffsets);
             }
@@ -404,7 +406,7 @@ pub(crate) fn array_major_minor_index<T: Clone>(
 ) -> Array2<T> {
     Array2::from_shape_fn((major_idx.len(), minor_idx.len()), |(i, j)| {
         if let (Some(i), Some(j)) = (major_idx[i], minor_idx[j]) {
-            data.get((i, j)).unwrap().clone()
+            data[(i, j)].clone()
         } else {
             fill_value.clone()
         }

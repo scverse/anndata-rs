@@ -60,7 +60,7 @@ impl<B: Backend> std::fmt::Display for AnnData<B> {
             "AnnData object with n_obs x n_vars = {} x {} backed at '{}'",
             self.n_obs(),
             self.n_vars(),
-            self.filename().to_string_lossy()
+            self.filename().display()
         )?;
         if let Some(obs) = self.obs.lock().as_ref().map(|x| x.get_column_names())
             && !obs.is_empty()

@@ -126,9 +126,14 @@ impl<B: Backend + 'static> ArrayElemTrait for StackedArrayElem<B> {
     }
 
     fn get(&self, subscript: &Bound<'_, PyAny>) -> Result<PyArrayData> {
-        let slice = to_select_info(subscript, self.deref().shape().as_ref().unwrap())?;
-        self.select::<ArrayData, _>(slice.as_ref())
-            .map(|x| x.unwrap().into())
+        let shape = self.deref().shape();
+        let slice = to_select_info(
+            subscript,
+            shape.as_ref().context("StackedArrayElem is empty")?,
+        )?;
+        self.select::<ArrayData, _>(slice.as_ref())?
+            .context("StackedArrayElem is empty")
+            .map(|x| x.into())
     }
 
     fn take(&self) -> Result<PyArrayData> {
@@ -156,8 +161,8 @@ impl<B: Backend + 'static> ArrayElemTrait for StackedArrayElem<B> {
         } else {
             rand::seq::index::sample(&mut rng, length, size).into_vec()
         };
-        self.select_axis::<ArrayData, _>(0, &SelectInfoElem::from(idx))
-            .map(|x| x.unwrap())
+        self.select_axis::<ArrayData, _>(0, &SelectInfoElem::from(idx))?
+            .context("StackedArrayElem is empty")
     }
 
     fn chunked(&self, chunk_size: usize) -> PyChunkedArray {
@@ -296,7 +301,7 @@ impl<B: Backend + 'static> AxisArrayTrait for StackedAxisArrays<B> {
             .get(key)
             .context(format!("No such key: {key}"))?
             .data::<ArrayData>()?
-            .unwrap()
+            .with_context(|| format!("element {key} is empty"))?
             .into())
     }
 

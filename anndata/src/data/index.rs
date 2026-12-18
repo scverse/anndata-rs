@@ -59,14 +59,14 @@ impl Index {
         match self {
             Index::Intervals(map) => {
                 let query: SmallVec<[&str; 3]> = key.split(&['-', ':']).collect();
-                map.get_index(
-                    query[0],
-                    (query[1].parse().unwrap(), query[2].parse().unwrap()),
-                )
+                let [chrom, start, end, ..] = query[..] else {
+                    return None;
+                };
+                map.get_index(chrom, (start.parse().ok()?, end.parse().ok()?))
             }
             Index::List(list) => list.get_index(key),
             Index::Range(range) => {
-                let i: usize = key.parse().unwrap();
+                let i: usize = key.parse().ok()?;
                 if i >= range.start && i < range.end {
                     Some(i - range.start)
                 } else {
@@ -102,11 +102,20 @@ impl Index {
                 let (o1, i1) = intervals.accum_length.ix(&start);
                 let (o2, i2) = intervals.accum_length.ix(&(end - 1));
                 if o1 == o2 {
-                    let (k, interval) = intervals.intervals.get_index(o1).unwrap();
+                    let (k, interval) = intervals
+                        .intervals
+                        .get_index(o1)
+                        .expect("accum_length yields valid positions");
                     std::iter::once((k.to_owned(), interval.slice(i1, i2 + 1))).collect()
                 } else {
-                    let (k1, interval1) = intervals.intervals.get_index(o1).unwrap();
-                    let (k2, interval2) = intervals.intervals.get_index(o2).unwrap();
+                    let (k1, interval1) = intervals
+                        .intervals
+                        .get_index(o1)
+                        .expect("accum_length yields valid positions");
+                    let (k2, interval2) = intervals
+                        .intervals
+                        .get_index(o2)
+                        .expect("accum_length yields valid positions");
                     std::iter::once((k1.to_owned(), interval1.slice(i1, interval1.len())))
                         .chain(
                             intervals
