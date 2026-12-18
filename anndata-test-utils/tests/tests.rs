@@ -213,12 +213,8 @@ fn test_concat_sparse_outer() {
                 .unwrap(),
             expected
         );
-        let expected_obsp = CsMatI::<i64, i64, u64>::new(
-            (3, 3),
-            vec![0, 1, 2, 3],
-            vec![1, 0, 2],
-            vec![6, 7, 8],
-        );
+        let expected_obsp =
+            CsMatI::<i64, i64, u64>::new((3, 3), vec![0, 1, 2, 3], vec![1, 0, 2], vec![6, 7, 8]);
         assert_eq!(
             output
                 .obsp()
