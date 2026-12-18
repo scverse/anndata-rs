@@ -434,6 +434,15 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
                 result.is_err(),
                 "corrupt sparse fixture should fail: {name}"
             );
+
+            // `ArrayData` falls back to non-canonical CSR, which may only have unsorted indices
+            let result = AnnData::<B>::open(B::open(&path).unwrap())
+                .and_then(|adata| adata.x().get::<ArrayData>().map(|_| ()));
+            assert_eq!(
+                result.is_ok(),
+                name == "csr_unsorted_indices",
+                "{name}: {result:?}"
+            );
         }
 
         // The valid fixture (with int32 indptr) can be read partially
