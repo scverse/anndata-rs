@@ -319,8 +319,9 @@ impl<B: Backend> AnnData<B> {
         S: AsRef<[SelectInfoElem]>,
         P: AsRef<Path>,
     {
-        let [obs_idx, var_idx] = selection.as_ref() else {
-            bail!("write_select only supports 2D selections");
+        // Extra axes beyond obs/var are passed through to N-D X and layers below.
+        let [obs_idx, var_idx, ..] = selection.as_ref() else {
+            bail!("write_select needs at least an obs and a var selection");
         };
         let full = SelectInfoElem::full();
         let n_obs = SelectInfoElemBounds::new(&obs_idx, self.n_obs()?)?.len();
