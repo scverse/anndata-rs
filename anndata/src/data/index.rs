@@ -78,10 +78,12 @@ impl Index {
 
     pub fn select(&self, select: &SelectInfoElem) -> Self {
         match SelectInfoElemBounds::new(select, self.len()) {
-            SelectInfoElemBounds::Slice(slice) => self.slice(slice.start, slice.end),
-            SelectInfoElemBounds::Index(index) => {
+            SelectInfoElemBounds::Slice(slice) if slice.step == 1 => {
+                self.slice(slice.start, slice.end)
+            }
+            bounds => {
                 let vec = self.clone().into_vec();
-                index.iter().map(|i| vec[*i].clone()).collect()
+                bounds.iter().map(|i| vec[i].clone()).collect()
             }
         }
     }
@@ -565,8 +567,15 @@ mod tests {
             Just(Vec::new().into()).boxed()
         } else {
             let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(|i| i.into());
-            let slice = (0..n).prop_flat_map(move |start| {
-                (Just(start), (start + 1)..=n).prop_map(|(start, stop)| (start..stop).into())
+            let step = prop_oneof![Just(1), Just(2), Just(-1), Just(-2)];
+            let slice = (0..n, step).prop_flat_map(move |(start, step)| {
+                ((start + 1)..=n).prop_map(move |stop| {
+                    SelectInfoElem::Slice(ndarray::Slice::new(
+                        start as isize,
+                        Some(stop as isize),
+                        step,
+                    ))
+                })
             });
             prop_oneof![indices, slice,].boxed()
         }
