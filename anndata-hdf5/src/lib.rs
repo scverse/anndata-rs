@@ -1,6 +1,9 @@
 use anndata::{
     backend::*,
-    data::{DynArray, DynCowArray, DynScalar, SelectInfoBounds, SelectInfoElem, Shape},
+    data::{
+        DynArray, DynCowArray, DynScalar, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds,
+        Shape,
+    },
 };
 
 use anyhow::{Ok, Result, bail};
@@ -262,18 +265,59 @@ impl DatasetOp<H5> for H5Dataset {
         S: AsRef<SelectInfoElem>,
         D: Dimension,
     {
-        let (select, shape) = into_selection(selection, self.shape());
+        // HDF5 hyperslabs can't step backwards, and a point selection needs one coordinate
+        // per selected element. So read indexed axes from their lowest to their highest
+        // index and pick in memory, and read negative steps forwards and invert the axis.
+        let bounds = SelectInfoBounds::new(&selection, &self.shape());
+        if bounds.iter().any(|x| match x {
+            SelectInfoElemBounds::Index(_) => true,
+            SelectInfoElemBounds::Slice(s) => s.step < 0,
+        }) {
+            let (mut picks, mut inverted) = (Vec::new(), Vec::new());
+            let hyperslab: Vec<SelectInfoElem> = bounds
+                .iter()
+                .enumerate()
+                .map(|(axis, x)| match x {
+                    SelectInfoElemBounds::Index(idx) => {
+                        let lo = idx.iter().min().copied().unwrap_or(0);
+                        let hi = idx.iter().max().map_or(lo, |&max| max + 1);
+                        picks.push((axis, idx.iter().map(|&i| i - lo).collect::<Vec<_>>()));
+                        SelectInfoElem::from(lo..hi)
+                    }
+                    &SelectInfoElemBounds::Slice(s) => {
+                        // the same elements in ascending order: from the last one up to `end`
+                        let start = if s.step >= 0 {
+                            s.start
+                        } else {
+                            inverted.push(axis);
+                            if x.is_empty() {
+                                s.end
+                            } else {
+                                x.index(x.len() - 1)
+                            }
+                        };
+                        SelectInfoElem::Slice(ndarray::Slice {
+                            start: start as isize,
+                            end: Some(s.end as isize),
+                            step: s.step.abs(),
+                        })
+                    }
+                })
+                .collect();
+            let mut arr = self.read_array_slice::<T, _, IxDyn>(&hyperslab)?;
+            for (axis, pick) in picks {
+                arr = arr.select(ndarray::Axis(axis), &pick);
+            }
+            for axis in inverted {
+                arr.invert_axis(ndarray::Axis(axis));
+            }
+            return Ok(arr.into_dimensionality::<D>()?);
+        }
+        let (select, _) = into_selection(selection, self.shape());
 
         macro_rules! read_slice_typed {
             ($ty:ty) => {
-                if matches!(select, Selection::Points(_)) {
-                    hdf5::Container::read_slice_1d::<$ty, _>(self, select)?
-                        .into_shape_with_order(shape.as_ref())?
-                        .into_dimensionality::<D>()?
-                } else {
-                    hdf5::Container::read_slice::<$ty, _, D>(self, select)?
-                }
-                .into_dyn()
+                hdf5::Container::read_slice::<$ty, _, D>(self, select)?.into_dyn()
             };
         }
 
