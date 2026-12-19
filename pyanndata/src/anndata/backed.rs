@@ -14,7 +14,6 @@ use downcast_rs::{Downcast, impl_downcast};
 use pyo3::prelude::*;
 use pyo3_polars::PyDataFrame;
 use std::collections::{HashMap, HashSet};
-use std::ops::Deref;
 use std::path::PathBuf;
 
 use super::{
@@ -26,7 +25,7 @@ use super::{
     `AnnData` stores a data matrix `X` together with annotations of
     observations `obs` (`obsm`, `obsp`), variables `var` (`varm`, `varp`),
     and unstructured annotations `uns`.
-    `AnnData` is stored as a HDF5 file. Opening/creating an AnnData object
+    `AnnData` is stored as a HDF5 file. Opening/creating an `AnnData` object
     does not read data from the HDF5 file. Data is copied to memory only when
     individual element is requested (or when cache is turned on).
 
@@ -54,15 +53,15 @@ use super::{
 
     Note
     ----
-    This is a backed AnnData. You can use :func:`~AnnData.to_memory` to convert
-    it to an in-memory AnnData object. See
+    This is a backed `AnnData`. You can use :func:`~AnnData.to_memory` to convert
+    it to an in-memory `AnnData` object. See
     `here <https://anndata.readthedocs.io/en/latest/index.html>`_
-    for the documentation of in-memory AnnData objects.
+    for the documentation of in-memory `AnnData` objects.
 
     See Also
     --------
     read
-    read_mtx
+    `read_mtx`
 */
 #[pyclass(from_py_object)]
 #[repr(transparent)]
@@ -75,6 +74,7 @@ impl Clone for AnnData {
 }
 
 impl AnnData {
+    #[must_use]
     pub fn take_inner<B: Backend>(&self) -> Option<anndata::AnnData<B>> {
         self.0
             .downcast_ref::<InnerAnnData<B>>()
@@ -101,7 +101,7 @@ impl AnnData {
                     "r+" => H5::open_rw(filename)?,
                     _ => bail!("Unknown mode: {mode}"),
                 };
-                anndata::AnnData::<H5>::open(file).map(|adata| adata.into())
+                anndata::AnnData::<H5>::open(file).map(Into::into)
             }
             x => bail!("Unknown backend: {x}"),
         }
@@ -243,11 +243,11 @@ impl AnnData {
         self.0.var_ix(names)
     }
 
-    /// Data matrix of shape n_obs × n_vars.
+    /// Data matrix of shape `n_obs` × `n_vars`.
     ///
     /// Returns
     /// -------
-    /// PyArrayElem
+    /// `PyArrayElem`
     #[getter(X)]
     pub fn get_x(&self) -> Result<Option<PyArrayElem>> {
         self.0.get_x()
@@ -267,7 +267,7 @@ impl AnnData {
     ///
     /// Returns
     /// -------
-    /// PyDataFrameElem
+    /// `PyDataFrameElem`
     #[getter(obs)]
     fn get_obs(&self) -> Result<Option<PyDataFrameElem>> {
         self.0.get_obs()
@@ -281,7 +281,7 @@ impl AnnData {
     ///
     /// Returns
     /// -------
-    /// PyDataFrameElem
+    /// `PyDataFrameElem`
     #[getter(var)]
     fn get_var(&self) -> Result<Option<PyDataFrameElem>> {
         self.0.get_var()
@@ -295,7 +295,7 @@ impl AnnData {
     ///
     /// Returns
     /// -------
-    /// PyElemCollection
+    /// `PyElemCollection`
     #[getter(uns)]
     pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         self.0.get_uns()
@@ -350,20 +350,20 @@ impl AnnData {
         self.0.set_layers(layers)
     }
 
-    /// Subsetting the AnnData object.
+    /// Subsetting the `AnnData` object.
     ///
     /// Parameters
     /// ----------
-    /// obs_indices
+    /// `obs_indices`
     ///     obs indices
-    /// var_indices
+    /// `var_indices`
     ///     var indices
     /// out: Path | None
     ///     File name of the output `.h5ad` file. When `inplace=False`,
-    ///     the result is written to this file. If `None`, an in-memory AnnData
+    ///     the result is written to this file. If `None`, an in-memory `AnnData`
     ///     is returned. This parameter is ignored when `inplace=True`.
     /// inplace: bool
-    ///     Whether to modify the AnnData object in place or return a new AnnData object.
+    ///     Whether to modify the `AnnData` object in place or return a new `AnnData` object.
     /// backend: str | None
     ///     The backend to use. The Python bindings currently support "hdf5".
     ///
@@ -394,7 +394,7 @@ impl AnnData {
         self.0.subset(py, &[i, j], out, inplace, backend)
     }
 
-    /// Split the AnnData object into multiple AnnData objects based on grouping keys.
+    /// Split the `AnnData` object into multiple `AnnData` objects based on grouping keys.
     /// The length of the grouping keys must match the number of observations.
     ///
     /// Parameters
@@ -403,13 +403,13 @@ impl AnnData {
     ///     Grouping key(s). Can be a single column name or a list of column names in `obs`.
     ///     The grouping keys may contain `None` values, in which case the corresponding
     ///     observations are ignored.
-    /// out_dir: Path
-    ///     Output directory to save the split AnnData files.
+    /// `out_dir`: Path
+    ///     Output directory to save the split `AnnData` files.
     ///
     /// Returns
     /// -------
-    /// dict[str, AnnData]
-    ///     A dictionary mapping each unique key to its corresponding AnnData object.
+    /// dict[str, `AnnData`]
+    ///     A dictionary mapping each unique key to its corresponding `AnnData` object.
     #[pyo3(
         signature = (key, out_dir="./".into()),
         text_signature = "($self, key, out_dir='./')",
@@ -426,12 +426,12 @@ impl AnnData {
     ///
     /// Parameters
     /// ----------
-    /// chunk_size : int
+    /// `chunk_size` : int
     ///     Row size of a single chunk. Default: 500.
     ///
     /// Returns
     /// -------
-    /// PyChunkedMatrix
+    /// `PyChunkedMatrix`
     #[pyo3(
         signature = (chunk_size=500),
         text_signature = "($self, chunk_size=500)",
@@ -447,42 +447,46 @@ impl AnnData {
     /// -------
     /// Path
     #[getter]
+    #[must_use]
     pub fn filename(&self) -> PathBuf {
         self.0.filename()
     }
 
     #[getter]
+    #[must_use]
     pub fn backend(&self) -> String {
         self.0.backend().to_string()
     }
 
-    /// Whether the AnnData object is backed. This is always true.
+    /// Whether the `AnnData` object is backed. This is always true.
     ///
     /// Returns
     /// -------
     /// bool
     #[getter]
+    #[must_use]
     pub fn isbacked(&self) -> bool {
         true
     }
 
-    /// If the AnnData object has been closed.
+    /// If the `AnnData` object has been closed.
     ///
     /// Returns
     /// -------
     /// bool
     #[pyo3(text_signature = "($self)")]
+    #[must_use]
     pub fn is_closed(&self) -> bool {
         self.0.is_closed()
     }
 
-    /// Close the AnnData object.
+    /// Close the `AnnData` object.
     #[pyo3(text_signature = "($self)")]
     pub fn close(&self) -> Result<()> {
         self.0.close()
     }
 
-    /// Reopen a closed AnnData object.
+    /// Reopen a closed `AnnData` object.
     #[pyo3(
         signature = (mode="r"),
         text_signature = "($self, mode='r')",
@@ -502,7 +506,7 @@ impl AnnData {
     /// partial : list[str] | None
     ///     A list of fields to copy. If None, copies all fields. Possible fields are:
     ///     "X", "obs", "var", "obsm", "obsp", "varm", "varp", "uns", "layers".
-    /// chunk_size : int | None
+    /// `chunk_size` : int | None
     ///     If None, writes the entire data matrix at once. Otherwise,
     ///     rites the data matrix in chunks of the specified size.
     ///     This can be useful for saving large datasets that do not fit into memory.
@@ -521,7 +525,7 @@ impl AnnData {
         self.0.write(filename, backend, partial, chunk_size)
     }
 
-    /// Copy the AnnData object.
+    /// Copy the `AnnData` object.
     ///
     /// Parameters
     /// ----------
@@ -532,7 +536,7 @@ impl AnnData {
     /// partial : list[str] | None
     ///     A list of fields to copy. If None, copies all fields. Possible fields are:
     ///     "X", "obs", "var", "obsm", "obsp", "varm", "varp", "uns", "layers".
-    /// chunk_size : int | None
+    /// `chunk_size` : int | None
     ///     If None, writes the entire data matrix at once. Otherwise,
     ///     rites the data matrix in chunks of the specified size.
     ///     This can be useful for saving large datasets that do not fit into memory.
@@ -555,7 +559,7 @@ impl AnnData {
         self.0.copy(filename, backend, partial, chunk_size)
     }
 
-    /// Return a new AnnData object with all backed arrays loaded into memory.
+    /// Return a new `AnnData` object with all backed arrays loaded into memory.
     ///
     /// Parameters
     /// ----------
@@ -588,7 +592,7 @@ impl AnnData {
     }
 }
 
-/// A trait for AnnData with abstract backend. Each concrete backend should implement this trait.
+/// A trait for `AnnData` with abstract backend. Each concrete backend should implement this trait.
 trait AnnDataTrait: Send + Sync + Downcast {
     fn shape(&self) -> Result<(usize, usize)>;
     fn obs_names(&self) -> Result<DataFrameIndex>;
@@ -661,14 +665,14 @@ trait AnnDataTrait: Send + Sync + Downcast {
     fn is_closed(&self) -> bool;
     fn show(&self) -> String;
 
-    /// Reopen a closed AnnData object.
+    /// Reopen a closed `AnnData` object.
     fn open(&self, mode: &str) -> Result<()>;
     fn close(&self) -> Result<()>;
     fn clone_ref(&self) -> Box<dyn AnnDataTrait>;
 }
 impl_downcast!(AnnDataTrait);
 
-/// An AnnData object with abstract backend.
+/// An `AnnData` object with abstract backend.
 struct InnerAnnData<B: Backend> {
     filename: PathBuf,
     adata: Slot<anndata::AnnData<B>>,
@@ -955,7 +959,7 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
             obs.column(&key)?
                 .str()?
                 .iter()
-                .map(|x| x.map(|s| s.to_string()))
+                .map(|x| x.map(ToString::to_string))
                 .collect()
         } else {
             key.extract::<Vec<Option<String>>>()?
@@ -1004,7 +1008,7 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
         py: Python<'py>,
         partial: Option<HashSet<String>>,
     ) -> Result<PyAnnData<'py>> {
-        PyAnnData::from_anndata(py, self.adata.inner()?.deref(), partial)
+        PyAnnData::from_anndata(py, &*self.adata.inner()?, partial)
     }
 
     fn filename(&self) -> PathBuf {

@@ -7,6 +7,7 @@ use crate::data::array::{
 };
 use crate::data::data_traits::*;
 use crate::data::index::{Index, Interval};
+use crate::data::utils::to_usize;
 
 use anyhow::{Context, Result, bail, ensure};
 use itertools::Itertools;
@@ -260,17 +261,17 @@ impl DataFrameIndex {
                 Ok(keys
                     .into_iter()
                     .zip(values.into_iter().map(|row| Interval {
-                        start: row[0] as usize,
-                        end: row[1] as usize,
-                        size: row[2] as usize,
-                        step: row[3] as usize,
+                        start: to_usize(row[0]),
+                        end: to_usize(row[1]),
+                        size: to_usize(row[2]),
+                        step: to_usize(row[3]),
                     }))
                     .collect())
             }
             "range" => {
                 let start: u64 = dataset.get_attr("start")?;
                 let end: u64 = dataset.get_attr("end")?;
-                Ok((start as usize..end as usize).into())
+                Ok((to_usize(start)..to_usize(end)).into())
             }
             x => bail!("Unknown index type: {x}"),
         }

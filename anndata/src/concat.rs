@@ -1,4 +1,5 @@
 use crate::data::utils::array_major_minor_index_default;
+use crate::data::utils::to_usize;
 use crate::data::{
     ArrayData, Data, DataFrameIndex, DynArray, DynIndSparseMatrix, DynSparseMatrix, Element,
 };
@@ -364,8 +365,8 @@ fn index_csr<N: Clone, T: SpIndex>(
 
     for source_row in row_indices.iter().copied() {
         if let Some(source_row) = source_row {
-            let start = matrix_indptr[source_row] as usize;
-            let end = matrix_indptr[source_row + 1] as usize;
+            let start = to_usize(matrix_indptr[source_row]);
+            let end = to_usize(matrix_indptr[source_row + 1]);
             row.clear();
 
             for i in start..end {

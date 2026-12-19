@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::backend::*;
+use crate::data::utils::to_usize;
 use crate::data::{
     SelectInfoBounds, SelectInfoElemBounds,
     array::utils::{coo_to_unsorted_cs, cs_major_minor_index},
@@ -417,8 +418,8 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
         );
 
         Self::from_csr_data(
-            shape[0] as usize,
-            shape[1] as usize,
+            to_usize(shape[0]),
+            to_usize(shape[1]),
             indptr?,
             indices?,
             data?,
@@ -461,7 +462,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 &[indptr_slice],
             )?;
             let (&lo, &hi) = indptr.first().zip(indptr.last()).context("empty indptr")?;
-            let slice = SelectInfoElem::from(lo as usize..hi as usize);
+            let slice = SelectInfoElem::from(to_usize(lo)..to_usize(hi));
             let (data, indices) = rayon::join(
                 || {
                     group
@@ -504,8 +505,8 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
         if axis == 0 {
             let mut col_sums = vec![0.0; self.num_cols];
             for row in 0..self.num_rows {
-                let start = self.offsets[row] as usize;
-                let end = self.offsets[row + 1] as usize;
+                let start = to_usize(self.offsets[row]);
+                let end = to_usize(self.offsets[row + 1]);
                 for (&col, val) in self.indices[start..end]
                     .iter()
                     .zip(&self.values[start..end])
@@ -523,8 +524,8 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
         } else if axis == 1 {
             let row_sums: Vec<f64> = (0..self.num_rows)
                 .map(|row| {
-                    let start = self.offsets[row] as usize;
-                    let end = self.offsets[row + 1] as usize;
+                    let start = to_usize(self.offsets[row]);
+                    let end = to_usize(self.offsets[row + 1]);
                     self.values[start..end]
                         .iter()
                         .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
@@ -629,8 +630,8 @@ where
     fn from(csr: &CsrNonCanonical<N, I>) -> Self {
         let mut coo = TriMatI::new((csr.num_rows, csr.num_cols));
         for row in 0..csr.num_rows {
-            let start = csr.offsets[row] as usize;
-            let end = csr.offsets[row + 1] as usize;
+            let start = to_usize(csr.offsets[row]);
+            let end = to_usize(csr.offsets[row + 1]);
             for i in start..end {
                 coo.add_triplet(
                     row,

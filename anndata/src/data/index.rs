@@ -576,13 +576,13 @@ mod tests {
         if n == 0 {
             Just(Vec::new().into()).boxed()
         } else {
-            let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(|i| i.into());
+            let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(Into::into);
             let step = prop_oneof![Just(1), Just(2), Just(-1), Just(-2)];
             let slice = (0..n, step).prop_flat_map(move |(start, step)| {
                 ((start + 1)..=n).prop_map(move |stop| {
                     SelectInfoElem::Slice(ndarray::Slice::new(
-                        start as isize,
-                        Some(stop as isize),
+                        start.cast_signed(),
+                        Some(stop.cast_signed()),
                         step,
                     ))
                 })

@@ -1,4 +1,5 @@
 use crate::data::utils::to_csr_data;
+use crate::data::utils::to_usize;
 use crate::data::{DynIndSparseMatrix, DynSparseMatrix};
 use crate::{AnnDataOp, ArrayData, data::array::DataFrameIndex};
 
@@ -358,9 +359,9 @@ where
         (rows, cols, entries)
     };
     let nnz_max = if sym_mode == SymmetryMode::General {
-        entries as usize
+        to_usize(entries)
     } else {
-        2 * entries as usize
+        2 * to_usize(entries)
     };
     let mut row_inds = Vec::with_capacity(nnz_max);
     let mut col_inds = Vec::with_capacity(nnz_max);
@@ -422,7 +423,7 @@ where
     }
 
     Ok(TriMatI::from_triplets(
-        (rows as usize, cols as usize),
+        (to_usize(rows), to_usize(cols)),
         row_inds,
         col_inds,
         data,

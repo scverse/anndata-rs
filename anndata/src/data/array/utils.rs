@@ -152,7 +152,7 @@ where
     let mut new_nnz = 0;
     let new_offsets = std::iter::once(0)
         .chain(major_idx.clone().map(|i| {
-            (offsets[i] as usize..offsets[i + 1] as usize)
+            (to_usize(offsets[i])..to_usize(offsets[i + 1]))
                 .for_each(|jj| new_nnz += minor_idx_count[indices[jj].index_unchecked()]);
             new_nnz as u64
         }))
@@ -182,7 +182,7 @@ where
     major_idx.for_each(|i| {
         let new_start = n;
         // iterate over the columns indices of the current row from the original matrix
-        (offsets[i] as usize..offsets[i + 1] as usize).for_each(|jj| {
+        (to_usize(offsets[i])..to_usize(offsets[i + 1])).for_each(|jj| {
             let j = indices[jj].index_unchecked(); // column index
             let v = &data[jj]; // value
 
@@ -449,6 +449,19 @@ pub(crate) fn alloc_block_size_with_shape(shape: &Shape, total: usize) -> Shape 
 
 fn get_block_size(n: usize, total: usize) -> usize {
     (total as f64).powf(1.0 / n as f64).ceil() as usize
+}
+
+const _: () = assert!(usize::BITS >= 64, "anndata-rs needs a 64-bit target");
+
+/// Convert a `u64` (index pointer, shape, …) to `usize`. Lossless: only 64-bit targets are supported.
+#[must_use]
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "64-bit only, asserted above"
+)]
+pub const fn to_usize(x: u64) -> usize {
+    x as usize
 }
 
 #[cfg(test)]

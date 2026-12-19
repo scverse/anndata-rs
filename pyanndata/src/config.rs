@@ -59,7 +59,7 @@ impl PyCompression {
 /// config : dict, optional
 ///     Dictionary with optional keys:
 ///     - "compression": Compression or None
-///     - "block_size": list of int or None
+///     - "`block_size"`: list of int or None
 ///
 /// Examples
 /// --------
@@ -83,7 +83,7 @@ pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
     }
 
     if let Some(value) = config.get_item("block_size")? {
-        new_config.block_size = value.extract::<Option<Vec<usize>>>()?.map(|s| s.into());
+        new_config.block_size = value.extract::<Option<Vec<usize>>>()?.map(Into::into);
     }
 
     set_default_write_config(new_config);
@@ -97,7 +97,7 @@ pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
 /// Returns
 /// -------
 /// dict
-///     Dictionary with keys "compression" and "block_size".
+///     Dictionary with keys "compression" and "`block_size`".
 ///
 /// Examples
 /// --------
@@ -109,7 +109,7 @@ pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
 /// None
 #[pyfunction]
 #[pyo3(name = "get_write_options")]
-pub fn py_get_default_write_config<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+pub fn py_get_default_write_config(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let config = get_default_write_config();
 
     let compression: Option<PyCompression> = config.compression.map(|c| PyCompression { inner: c });

@@ -127,7 +127,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         I: Iterator<Item = D>,
         D: Into<ArrayData>,
     {
-        let array = Stackable::vstack(iter.map(|x| x.into()))?;
+        let array = Stackable::vstack(iter.map(Into::into))?;
         let shape = array.shape();
         self.set_n_obs(shape[0])?;
         self.set_n_vars(shape[1])?;
@@ -551,7 +551,7 @@ impl<'py> AxisArraysOp for AxisArrays<'py> {
         I: Iterator<Item = D>,
         D: ArrayChunk + Into<ArrayData>,
     {
-        let array = Stackable::vstack(data.map(|x| x.into()))?;
+        let array = Stackable::vstack(data.map(Into::into))?;
         let shape = array.shape();
         if self.axis == 0 {
             self.adata.set_n_obs(shape[0])?;

@@ -17,7 +17,6 @@ use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
-    ops::Deref,
     path::{Path, PathBuf},
 };
 
@@ -112,7 +111,7 @@ pub(crate) fn copy_axis_arrays(
 ///     Default is `r+`.
 ///     If `'r'`, the file is opened in read-only mode.
 ///     If `'r+'`, the file is opened in read/write mode.
-///     If `None`, the AnnData object is read into memory.
+///     If `None`, the `AnnData` object is read into memory.
 /// backend: Literal['hdf5']
 #[pyfunction]
 #[pyo3(
@@ -141,9 +140,9 @@ pub fn read<'py>(
     Ok(adata)
 }
 
-/// Concatenates AnnData objects.
+/// Concatenates `AnnData` objects.
 ///
-/// When `file` is provided, this function saves the merged AnnData object on disk
+/// When `file` is provided, this function saves the merged `AnnData` object on disk
 /// in a streaming fashion. This is memory efficient and allows merging large datasets
 /// that do not fit into memory.
 ///
@@ -151,15 +150,15 @@ pub fn read<'py>(
 /// ----------
 ///
 /// adatas: list[AnnData]
-///     List of AnnData objects to concatenate.
+///     List of `AnnData` objects to concatenate.
 /// join: Literal['inner', 'outer']
-///     How to handle observations and variables that are not shared between all AnnData objects.
+///     How to handle observations and variables that are not shared between all `AnnData` objects.
 /// label: str | None
 ///     Column in axis annotation (i.e. .obs or .var) to place batch information in. If it’s None, no column is added.
 /// keys
 ///     Names for each object being added. These values are used for column values for label.
 /// file: Path | None
-///     If provided, the concatenated AnnData will be saved to this file.
+///     If provided, the concatenated `AnnData` will be saved to this file.
 /// backend: Literal['hdf5']
 ///     Backend to use for writing the output file.
 ///
@@ -167,11 +166,11 @@ pub fn read<'py>(
 /// -------
 ///
 /// AnnData
-///     The concatenated AnnData object.
+///     The concatenated `AnnData` object.
 ///
 /// See Also
 /// --------
-/// AnnDataSet
+/// `AnnDataSet`
 #[pyfunction]
 #[pyo3(
     signature = (adatas, *, join="inner", label=None, keys=None, file=None, backend=None),
@@ -221,9 +220,9 @@ pub fn concat<'py>(
                         .collect::<PyResult<Vec<_>>>()?;
                     let adatas = adatas
                         .iter()
-                        .map(|x| x.inner_ref::<H5>())
+                        .map(backed::AnnData::inner_ref::<H5>)
                         .collect::<Result<Vec<_>>>()?;
-                    let adatas: Vec<_> = adatas.iter().map(|x| x.deref()).collect();
+                    let adatas: Vec<_> = adatas.iter().map(|x| &**x).collect();
                     match &out {
                         T::H5(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
                         T::Py(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
@@ -254,11 +253,11 @@ pub fn concat<'py>(
 /// Parameters
 /// ----------
 ///
-/// mtx_file
+/// `mtx_file`
 ///     File name of the input matrix market file.
-/// obs_names
+/// `obs_names`
 ///     File that stores the observation names.
-/// var_names
+/// `var_names`
 ///     File that stores the variable names.
 /// file
 ///     File name of the output ".h5ad" file.
@@ -308,17 +307,17 @@ pub fn read_mtx<'py>(
     }
 }
 
-/// Read AnnDataSet object.
+/// Read `AnnDataSet` object.
 ///
-/// Read AnnDataSet from .h5ads file. If the file paths stored in AnnDataSet
+/// Read `AnnDataSet` from .h5ads file. If the file paths stored in `AnnDataSet`
 /// object are relative paths, it will look for component .h5ad files in .h5ads file's parent directory.
 ///
 /// Parameters
 /// ----------
 /// filename: Path
 ///     File name.
-/// adata_files_update: Mapping[str, Path] | Path | None
-///     AnnDataSet internally stores links to component anndata files.
+/// `adata_files_update`: Mapping[str, Path] | Path | None
+///     `AnnDataSet` internally stores links to component anndata files.
 ///     You can find this information in `.uns['AnnDataSet']`.
 ///     These links may be invalid if the anndata files are moved to a different location.
 ///     This parameter provides a way to update the locations of component anndata files.

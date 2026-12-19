@@ -291,16 +291,14 @@ impl SelectInfoElem {
             SelectInfoElem::Index(index) => index.iter().try_for_each(|i| {
                 if *i >= bound {
                     bail!("index out of bounds: {i} >= {bound}")
-                } else {
-                    Ok(())
                 }
+                Ok(())
             }),
             SelectInfoElem::Slice(slice) => slice.end.map_or(Ok(()), |end| {
                 if end > bound as isize {
                     bail!("slice end out of bounds: {end} >= {bound}")
-                } else {
-                    Ok(())
                 }
+                Ok(())
             }),
         }
     }
@@ -597,8 +595,8 @@ impl From<SliceBounds> for SliceInfoElem {
     /// Converts `SliceBounds` into a `SliceInfoElem`.
     fn from(val: SliceBounds) -> Self {
         Slice {
-            start: val.start as isize,
-            end: Some(val.end as isize),
+            start: val.start.cast_signed(),
+            end: Some(val.end.cast_signed()),
             step: val.step,
         }
         .into()

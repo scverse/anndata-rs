@@ -311,7 +311,7 @@ impl<B: Backend> AnnData<B> {
         adata.close()
     }
 
-    /// Write a subset of the AnnData object to a new file.
+    /// Write a subset of the `AnnData` object to a new file.
     pub fn write_select<O, S, P>(&self, selection: S, filename: P) -> Result<()>
     where
         O: Backend,
@@ -366,12 +366,12 @@ impl<B: Backend> AnnData<B> {
         adata.close()
     }
 
-    /// Get the filename of the AnnData file.
+    /// Get the filename of the `AnnData` file.
     pub fn filename(&self) -> PathBuf {
         self.file.filename()
     }
 
-    /// Close the AnnData object and release all resources.
+    /// Close the `AnnData` object and release all resources.
     pub fn close(self) -> Result<()> {
         macro_rules! close {
             ($($name:ident),*) => {
@@ -388,7 +388,7 @@ impl<B: Backend> AnnData<B> {
         self.file.close()
     }
 
-    /// Subset the AnnData object based on a selection.
+    /// Subset the `AnnData` object based on a selection.
     pub fn subset<S>(&self, selection: S) -> Result<()>
     where
         S: AsRef<[SelectInfoElem]>,

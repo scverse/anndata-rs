@@ -6,9 +6,10 @@ use crate::{
     },
     backend::{Backend, DataContainer, GroupOp, StoreOp},
     container::{
-        Axis, Dim, ElemCollection, Slot, StackedArrayElem, StackedAxisArrays, StackedDataFrame,
+        Axis, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem, StackedAxisArrays,
+        StackedDataFrame,
     },
-    data::*,
+    data::{ArrayData, Data, Indexable, SelectInfoElem, Selectable, Writable},
     traits::{AnnDataOp, ElemCollectionOp},
 };
 
@@ -42,14 +43,14 @@ impl<B: Backend> std::fmt::Display for AnnDataSet<B> {
             self.annotation.filename().display(),
         )?;
         if !adatas.is_empty() {
-            write!(f, "\ncontains {} AnnData objects", adatas.len(),)?;
+            write!(f, "\ncontains {} AnnData objects", adatas.len())?;
         }
         if let Some(obs) = self
             .annotation
             .obs
             .lock()
             .as_ref()
-            .map(|x| x.get_column_names())
+            .map(InnerDataFrameElem::get_column_names)
             && !obs.is_empty()
         {
             write!(f, "\n    obs: '{}'", obs.into_iter().join("', '"))?;

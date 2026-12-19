@@ -9,8 +9,12 @@ use anndata::backend::{
 };
 use anndata::concat::{JoinType, concat};
 use anndata::data::{DataFrameIndex, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem};
-use anndata::{data::CsrNonCanonical, *};
+use anndata::{
+    AnnData, AnnDataOp, AnnDataSet, ArrayData, ArrayElemOp, AxisArraysOp, Backend, Data,
+    DataFrameElem, ElemCollectionOp, data, data::CsrNonCanonical,
+};
 use data::ArrayConvert;
+use itertools::Itertools as _;
 use ndarray::{Array, Array2};
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::Uniform;
@@ -20,6 +24,7 @@ use sprs::{CsMatI, TriMatI};
 use std::collections::HashMap;
 use std::path::Path;
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_basic<B: Backend>() {
     with_tmp_dir(|dir| {
         let ann1 = AnnData::<B>::new(dir.join("test1")).unwrap();
@@ -42,9 +47,10 @@ pub fn test_basic<B: Backend>() {
             false,
         )
         .unwrap();
-    })
+    });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_save<B: Backend>() {
     with_tmp_dir(|dir| {
         let input = dir.join("input");
@@ -75,6 +81,7 @@ pub fn test_save<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_speacial_cases<F, T>(adata_gen: F)
 where
     F: Fn() -> T,
@@ -100,6 +107,7 @@ where
         .expect("data type casting failed");
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_noncanonical<F, T>(adata_gen: F)
 where
     F: Fn() -> T,
@@ -169,6 +177,7 @@ where
     assert_eq!(read, non_canonical);
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_mixed_layers<B: Backend>() {
     with_tmp_dir(|dir| {
         let adata = AnnData::<B>::new(dir.join("mixed_layers")).unwrap();
@@ -265,6 +274,7 @@ pub fn test_mixed_layers<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_pairwise<B: Backend>() {
     with_tmp_dir(|dir| {
         let adata = AnnData::<B>::new(dir.join("pairwise")).unwrap();
@@ -296,6 +306,7 @@ pub fn test_pairwise<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_sparse_edge_cases<B: Backend>() {
     with_tmp_dir(|dir| {
         let adata = AnnData::<B>::new(dir.join("edge_cases")).unwrap();
@@ -308,15 +319,10 @@ pub fn test_sparse_edge_cases<B: Backend>() {
 
         // Case 2: Sparse matrix with an entirely empty row in the middle
         let adata2 = AnnData::<B>::new(dir.join("empty_row")).unwrap();
-        let indptr = [0, 1, 1, 2]; // row 1 is empty
-        let indices = [0, 1];
+        let indptr = vec![0u64, 1, 1, 2]; // row 1 is empty
+        let indices = vec![0u64, 1];
         let data = vec![1.0, 2.0];
-        let sparse = CsMatI::<f64, u64, u64>::new(
-            (3, 3),
-            indptr.iter().map(|&x| x as u64).collect(),
-            indices.iter().map(|&x| x as u64).collect(),
-            data,
-        );
+        let sparse = CsMatI::<f64, u64, u64>::new((3, 3), indptr, indices, data);
         // one element per block, so the converted indices are written in several blocks
         let config = get_default_write_config();
         set_default_write_config(WriteConfig {
@@ -382,18 +388,22 @@ fn write_sparse_x<B: Backend>(path: &Path, fixture: &SparseFixture) {
             .new_array_dataset(
                 "indptr",
                 fixture.indptr.as_slice().into(),
-                Default::default(),
+                WriteConfig::default(),
             )
             .unwrap();
         group
             .new_array_dataset(
                 "indices",
                 fixture.indices.as_slice().into(),
-                Default::default(),
+                WriteConfig::default(),
             )
             .unwrap();
         group
-            .new_array_dataset("data", fixture.data.as_slice().into(), Default::default())
+            .new_array_dataset(
+                "data",
+                fixture.data.as_slice().into(),
+                WriteConfig::default(),
+            )
             .unwrap();
     }
     file.close().unwrap();
@@ -402,7 +412,7 @@ fn write_sparse_x<B: Backend>(path: &Path, fixture: &SparseFixture) {
 fn append_corrupt_sparse_cases(
     cases: &mut Vec<(String, SparseFixture)>,
     prefix: &str,
-    valid: SparseFixture,
+    valid: &SparseFixture,
 ) {
     let mut bad = valid.clone();
     bad.indices = vec![2, 0, 1];
@@ -438,6 +448,7 @@ fn append_corrupt_sparse_cases(
     cases.push((format!("{prefix}_indptr_not_starting_at_0"), bad));
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_corrupt_sparse_full_read<B: Backend>() {
     let mut cases = Vec::new();
 
@@ -448,11 +459,11 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
         indices: vec![0, 2, 1],
         data: vec![1, 2, 3],
     };
-    append_corrupt_sparse_cases(&mut cases, "csr", valid_csr.clone());
+    append_corrupt_sparse_cases(&mut cases, "csr", &valid_csr.clone());
     append_corrupt_sparse_cases(
         &mut cases,
         "csc",
-        SparseFixture {
+        &SparseFixture {
             encoding_type: "csc_matrix",
             shape: vec![3, 2],
             indptr: vec![0, 2, 3],
@@ -506,9 +517,14 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
         let file = B::open_rw(&path).unwrap();
         let group = file.open_group("X").unwrap();
         group.delete("indices").unwrap();
-        let indices: Vec<i8> = valid_csr.indices.iter().map(|&i| i as i8).collect();
+        let indices: Vec<i8> = valid_csr
+            .indices
+            .iter()
+            .map(|&i| i8::try_from(i))
+            .try_collect()
+            .unwrap();
         group
-            .new_array_dataset("indices", indices.as_slice().into(), Default::default())
+            .new_array_dataset("indices", indices.as_slice().into(), WriteConfig::default())
             .unwrap();
         file.close().unwrap();
         let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
@@ -527,6 +543,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_sparse_extraction_select<B: Backend>() {
     with_tmp_dir(|dir| {
         let adata = AnnData::<B>::new(dir.join("sparse_select")).unwrap();
@@ -577,6 +594,7 @@ pub fn test_sparse_extraction_select<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_parallel_reading_stress<B: Backend>() {
     with_tmp_dir(|dir| {
         let n_adatas = 20;
@@ -628,6 +646,7 @@ pub fn test_parallel_reading_stress<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_io<F, T>(adata_gen: F)
 where
     F: Fn() -> T,
@@ -642,6 +661,7 @@ where
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_index<F, T>(adata_gen: F)
 where
     F: Fn() -> T,
@@ -673,6 +693,7 @@ where
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_iterator<F, T>(adata_gen: F)
 where
     F: Fn() -> T,
@@ -702,6 +723,7 @@ where
 
 /// Dataframes stored in obsm/varm must be indexed by the obs/var names, as
 /// polars dataframes carry no index of their own.
+#[allow(clippy::missing_panics_doc)]
 pub fn test_dataframe_index<B: Backend>() {
     fn index_on_disk<B: Backend>(path: &std::path::Path, key: &str) -> DataFrameIndex {
         let store = B::open(path).unwrap();
@@ -715,7 +737,7 @@ pub fn test_dataframe_index<B: Backend>() {
     }
 
     with_tmp_dir(|dir| {
-        let names: DataFrameIndex = ["a", "b", "c"].iter().map(|x| x.to_string()).collect();
+        let names: DataFrameIndex = ["a", "b", "c"].iter().map(ToString::to_string).collect();
         let df = df!("x" => [1i32, 2, 3]).unwrap();
 
         // Names known before the dataframe is written
@@ -747,9 +769,10 @@ pub fn test_dataframe_index<B: Backend>() {
             index_on_disk::<B>(&path, "df").into_vec(),
             ["a", "c"].map(String::from)
         );
-    })
+    });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_concat<B: Backend>() {
     with_tmp_dir(|dir| {
         let input1 = dir.join("input1");
@@ -776,10 +799,11 @@ pub fn test_concat<B: Backend>() {
 
             let out = AnnData::<B>::new(&output).unwrap();
             concat::<_, _, String>(&adatas, JoinType::Outer, None, None, &out).unwrap();
-        })
+        });
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_take_x<B: Backend>() {
     with_tmp_dir(|dir| {
         let file = dir.join("test.h5");
@@ -804,6 +828,7 @@ pub fn test_take_x<B: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_obsm_drain<B: Backend>() {
     with_tmp_dir(|dir| {
         let file = dir.join("test.h5");
@@ -827,10 +852,14 @@ pub fn test_obsm_drain<B: Backend>() {
         assert_eq!(drained.get("y").unwrap(), &y);
 
         // obsm should now be empty in the original object
-        assert!(adata.obsm().unwrap().keys().unwrap().is_empty());
+        assert_eq!(
+            adata.obsm().unwrap().keys().unwrap(),
+            [] as [std::string::String; 0]
+        );
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_backend_interop<B1: Backend, B2: Backend>() {
     with_tmp_dir(|dir| {
         let file1 = dir.join("test.h5ad");
@@ -880,6 +909,7 @@ pub fn test_backend_interop<B1: Backend, B2: Backend>() {
     });
 }
 
+#[allow(clippy::missing_panics_doc)]
 pub fn test_uns_nesting<B: Backend>() {
     with_tmp_dir(|dir| {
         let file = dir.join("test_uns");

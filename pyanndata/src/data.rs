@@ -149,7 +149,7 @@ impl<'py> IntoPyObject<'py> for PyData {
     }
 }
 
-fn scalar_to_py<'py>(s: DynScalar, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+fn scalar_to_py(s: DynScalar, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     match s {
         DynScalar::I8(s) => Ok(s.into_pyobject(py)?.into_any()),
         DynScalar::I16(s) => Ok(s.into_pyobject(py)?.into_any()),
@@ -166,7 +166,7 @@ fn scalar_to_py<'py>(s: DynScalar, py: Python<'py>) -> PyResult<Bound<'py, PyAny
     }
 }
 
-fn mapping_to_python<'py>(d: Mapping, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+fn mapping_to_python(d: Mapping, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let dict = PyDict::new(py);
     let data: HashMap<String, Data> = d.into();
     data.into_iter()
