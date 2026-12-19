@@ -37,7 +37,7 @@ fn bench_sparse_full_read_zarr() {
         adata
             .x()
             .unwrap()
-            .get::<CsMatI<f32, i64, u64>>()
+            .read::<CsMatI<f32, i64, u64>>()
             .unwrap()
             .unwrap()
     });
@@ -103,7 +103,7 @@ fn bench_real<B: Backend>(path_var: &str, default_path: &str) {
         adata
             .x()
             .unwrap()
-            .get::<ArrayData>()
+            .read::<ArrayData>()
             .unwrap()
             .unwrap()
             .shape()
@@ -112,7 +112,7 @@ fn bench_real<B: Backend>(path_var: &str, default_path: &str) {
         adata
             .x()
             .unwrap()
-            .get::<CsMatI<i64, i32, u64>>()
+            .read::<CsMatI<i64, i32, u64>>()
             .unwrap()
             .unwrap()
             .nnz()

@@ -374,7 +374,7 @@ pub fn anndata_eq<B1: Backend, B2: Backend>(
             let b = adata2.read_var()?;
             a == b || (a.height() == 0 && b.height() == 0)
         }
-        && adata1.x()?.get::<ArrayData>()? == adata2.x()?.get()?
+        && adata1.x()?.read::<ArrayData>()? == adata2.x()?.read()?
         && collection_eq!(obsm, ArrayData)
         && collection_eq!(obsp, ArrayData)
         && collection_eq!(varm, ArrayData)

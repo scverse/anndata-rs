@@ -68,7 +68,7 @@ impl<'py> PyAnnData<'py> {
         adata.set_n_vars(inner.n_vars()?)?;
 
         if (partial.is_empty() || partial.contains("X"))
-            && let Some(x) = inner.x()?.get::<ArrayData>()?
+            && let Some(x) = inner.x()?.read::<ArrayData>()?
         {
             adata.set_x(x)?;
         }
@@ -462,7 +462,7 @@ fn mapping_get<'py>(mapping: &Bound<'py, PyAny>, key: &str) -> Result<Option<Bou
 pub struct Elem<'a>(Bound<'a, PyAny>);
 
 impl ElemOp for Elem<'_> {
-    fn get<D>(&self) -> Result<D>
+    fn read<D>(&self) -> Result<D>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
@@ -636,7 +636,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         Some(shape.into())
     }
 
-    fn get<D>(&self) -> Result<Option<D>>
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -651,7 +651,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         S: AsRef<[SelectInfoElem]>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        if let Some(data) = self.get::<ArrayData>()? {
+        if let Some(data) = self.read::<ArrayData>()? {
             data.try_select(slice.as_ref())?
                 .try_into()
                 .map_err(Into::into)

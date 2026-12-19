@@ -272,7 +272,7 @@ impl<B: Backend> AnnData<B> {
                         .map_ok(|x| x.0)
                         .process_results(|iter| adata.set_x_from_iter(iter))??;
                 }
-            } else if let Some(x) = self.x.get::<ArrayData>()? {
+            } else if let Some(x) = self.x.read::<ArrayData>()? {
                 adata.set_x(x)?;
             }
         }

@@ -930,14 +930,14 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
 /// Handle to one element of a collection that hasn’t been read yet.
 pub trait ElemOp {
     /// Reads the element. Fails only when reading or converting fails.
-    fn get<D>(&self) -> Result<D>
+    fn read<D>(&self) -> Result<D>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>;
 }
 
 impl<B: Backend> ElemOp for Elem<B> {
-    fn get<D>(&self) -> Result<D>
+    fn read<D>(&self) -> Result<D>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
@@ -980,7 +980,7 @@ pub trait ElemCollectionOp {
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
         self.get(key)?
-            .map(|e| e.get())
+            .map(|e| e.read())
             .transpose()
             .with_context(|| format!("key: {key}"))
     }
@@ -990,7 +990,7 @@ pub trait ElemCollectionOp {
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
-        Ok(self.elems()?.map(|(k, e)| Ok((k, e.get()?))))
+        Ok(self.elems()?.map(|(k, e)| Ok((k, e.read()?))))
     }
 
     fn drain<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
@@ -1069,7 +1069,7 @@ pub trait AxisArraysOp {
     {
         Ok(self
             .get(key)?
-            .map(|e| e.get())
+            .map(|e| e.read())
             .transpose()
             .with_context(|| format!("key: {key}"))?
             .flatten())
@@ -1098,7 +1098,7 @@ pub trait AxisArraysOp {
     {
         Ok(self
             .elems()?
-            .filter_map(|(k, e)| e.get().transpose().map(|d| d.map(|d| (k, d)))))
+            .filter_map(|(k, e)| e.read().transpose().map(|d| d.map(|d| (k, d)))))
     }
 
     /// Iterates over slices of the array data. Empty elements are skipped.
@@ -1256,20 +1256,20 @@ pub trait ArrayElemOp {
     /// Returns the shape of the array.
     fn shape(&self) -> Option<Shape>;
 
-    /// Gets the array data.
-    fn get<D>(&self) -> Result<Option<D>>
+    /// Reads the array data. `None` for an empty element.
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     /// Takes the array data, moving it out of the cache if present.
-    /// Defaults to [`get`](Self::get) for elements without a cache.
+    /// Defaults to [`read`](Self::read) for elements without a cache.
     fn take<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.get()
+        self.read()
     }
 
     /// Gets a slice of the array data.
@@ -1342,7 +1342,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         self.lock().as_ref().map(|x| x.shape().clone())
     }
 
-    fn get<D>(&self) -> Result<Option<D>>
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1414,7 +1414,7 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         Some(self.deref().shape().clone())
     }
 
-    fn get<D>(&self) -> Result<Option<D>>
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1476,12 +1476,12 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         self.as_ref()?.shape()
     }
 
-    fn get<D>(&self) -> Result<Option<D>>
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref().map_or(Ok(None), |x| x.get())
+        self.as_ref().map_or(Ok(None), |x| x.read())
     }
 
     fn take<D>(&self) -> Result<Option<D>>

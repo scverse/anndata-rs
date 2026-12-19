@@ -44,7 +44,7 @@ fn test_read_mtx() {
             let reader = MMReader::from_path(&mtx).unwrap();
             let reader = if sorted { reader.is_sorted() } else { reader };
             reader.finish(&adata).unwrap();
-            let x: CsMatI<f64, i64, u64> = adata.x().unwrap().get().unwrap().unwrap();
+            let x: CsMatI<f64, i64, u64> = adata.x().unwrap().read().unwrap().unwrap();
             assert_eq!(x, expected, "sorted={sorted}");
         }
     });
@@ -205,7 +205,7 @@ fn test_concat_sparse_outer() {
             output
                 .x()
                 .unwrap()
-                .get::<CsMatI<i64, i64, u64>>()
+                .read::<CsMatI<i64, i64, u64>>()
                 .unwrap()
                 .unwrap(),
             expected
@@ -263,7 +263,7 @@ fn test_split_sparse() {
             split["A"]
                 .x()
                 .unwrap()
-                .get::<CsMatI<i64, i64, u64>>()
+                .read::<CsMatI<i64, i64, u64>>()
                 .unwrap()
                 .unwrap(),
             expected_a
@@ -376,7 +376,7 @@ fn test_write_config_reaches_sparse_path() {
         let back = reopened
             .x()
             .unwrap()
-            .get::<CsMatI<f64, i32, u64>>()
+            .read::<CsMatI<f64, i32, u64>>()
             .unwrap()
             .unwrap();
         set_default_write_config(WriteConfig::default());

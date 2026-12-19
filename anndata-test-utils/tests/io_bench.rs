@@ -36,7 +36,7 @@ fn run_case(label: &str, compression: Option<Compression>, csr: &CsMatI<f32, i32
     let x = adata
         .x()
         .unwrap()
-        .get::<CsMatI<f32, i32, u64>>()
+        .read::<CsMatI<f32, i32, u64>>()
         .unwrap()
         .unwrap();
     let read_ms = start.elapsed().as_secs_f64() * 1000.0;

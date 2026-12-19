@@ -37,10 +37,10 @@ use anndata_hdf5::H5;
 let adata = AnnData::<H5>::open(H5::open("data.h5ad")?)?;
 
 // Load X into memory only when requested.
-let x = adata.x().get::<ArrayData>()?;
+let x = adata.x()?.read::<ArrayData>()?;
 
 // Load a row subset of X.
-let subset = adata.x().slice::<ArrayData, _>(&[
+let subset = adata.x()?.slice::<ArrayData, _>(&[
     SelectInfoElem::from(0..100),
     SelectInfoElem::full(),
 ])?;

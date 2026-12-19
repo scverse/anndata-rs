@@ -93,7 +93,7 @@ where
     let _: Array2<f64> = adata
         .x()
         .unwrap()
-        .get::<ArrayData>()
+        .read::<ArrayData>()
         .unwrap()
         .unwrap()
         .try_convert()
@@ -116,10 +116,10 @@ where
     adata.set_x(CsrNonCanonical::from(&coo)).unwrap();
 
     // Attempting to get as CsMatI should fail because it's non-canonical on disk (duplicates)
-    assert!(adata.x().unwrap().get::<CsMatI<i32, i64, u64>>().is_err());
+    assert!(adata.x().unwrap().read::<CsMatI<i32, i64, u64>>().is_err());
 
     // Getting as ArrayData should succeed and return CsrNonCanonical variant
-    let data = adata.x().unwrap().get::<ArrayData>().unwrap().unwrap();
+    let data = adata.x().unwrap().read::<ArrayData>().unwrap().unwrap();
     assert!(matches!(data, ArrayData::CsrNonCanonical(_)));
 
     // Convert to CsrNonCanonical specifically
@@ -185,7 +185,7 @@ pub fn test_mixed_layers<B: Backend>() {
             adata
                 .x()
                 .unwrap()
-                .get::<CsMatI<f64, i64, u64>>()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .is_csr()
@@ -218,7 +218,7 @@ pub fn test_mixed_layers<B: Backend>() {
             adata
                 .x()
                 .unwrap()
-                .get::<CsMatI<f64, i64, u64>>()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .is_csr()
@@ -227,7 +227,7 @@ pub fn test_mixed_layers<B: Backend>() {
             adata
                 .x()
                 .unwrap()
-                .get::<CsMatI<f64, i64, u64>>()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .rows(),
@@ -329,7 +329,7 @@ pub fn test_sparse_edge_cases<B: Backend>() {
         let read_back = adata2
             .x()
             .unwrap()
-            .get::<CsMatI<f64, u64, u64>>()
+            .read::<CsMatI<f64, u64, u64>>()
             .unwrap()
             .unwrap();
         assert_eq!(read_back, sparse);
@@ -470,7 +470,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
                 adata
                     .x()
                     .unwrap()
-                    .get::<CsMatI<i64, i32, u64>>()
+                    .read::<CsMatI<i64, i32, u64>>()
                     .map(|_| ())
             });
             assert!(
@@ -480,7 +480,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
 
             // `ArrayData` falls back to non-canonical CSR, which may only have unsorted indices
             let result = AnnData::<B>::open(B::open(&path).unwrap())
-                .and_then(|adata| adata.x().unwrap().get::<ArrayData>().map(|_| ()));
+                .and_then(|adata| adata.x().unwrap().read::<ArrayData>().map(|_| ()));
             assert_eq!(
                 result.is_ok(),
                 name == "csr_unsorted_indices",
@@ -515,7 +515,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
         let read: CsMatI<i64, i16, u64> = adata
             .x()
             .unwrap()
-            .get::<ArrayData>()
+            .read::<ArrayData>()
             .unwrap()
             .unwrap()
             .try_into()
@@ -598,7 +598,7 @@ pub fn test_parallel_reading_stress<B: Backend>() {
         let x_seq = dataset
             .x()
             .unwrap()
-            .get::<CsMatI<f64, i64, u64>>()
+            .read::<CsMatI<f64, i64, u64>>()
             .unwrap()
             .unwrap();
 
@@ -638,7 +638,7 @@ where
     proptest!(ProptestConfig::with_cases(256), |(x in arrays)| {
         let adata = adata_gen();
         adata.set_x(&x).unwrap();
-        prop_assert_eq!(adata.x().unwrap().get::<ArrayData>().unwrap().unwrap(), x);
+        prop_assert_eq!(adata.x().unwrap().read::<ArrayData>().unwrap().unwrap(), x);
     });
 }
 
@@ -789,7 +789,7 @@ pub fn test_take_x<B: Backend>() {
 
         // Ensure data is cached first
         adata.x().unwrap().enable_cache();
-        let _ = adata.x().unwrap().get::<ArrayData>().unwrap();
+        let _ = adata.x().unwrap().read::<ArrayData>().unwrap();
         assert!(adata.x().unwrap().is_cached());
 
         let taken_x: ArrayData = adata.take_x().unwrap().unwrap();
@@ -799,7 +799,7 @@ pub fn test_take_x<B: Backend>() {
         assert!(!adata.x().unwrap().is_cached());
 
         // Data should still be accessible on disk (reading it again works)
-        let read_again = adata.x().unwrap().get::<ArrayData>().unwrap().unwrap();
+        let read_again = adata.x().unwrap().read::<ArrayData>().unwrap().unwrap();
         assert_eq!(read_again, x);
     });
 }
@@ -864,7 +864,7 @@ pub fn test_backend_interop<B1: Backend, B2: Backend>() {
         // 3. Open Backend 2 and verify
         let adata2 = AnnData::<B2>::open(B2::open(&file2).unwrap()).unwrap();
 
-        let x2 = adata2.x().unwrap().get::<ArrayData>().unwrap().unwrap();
+        let x2 = adata2.x().unwrap().read::<ArrayData>().unwrap().unwrap();
         assert_eq!(x, x2);
 
         let obsm2 = adata2

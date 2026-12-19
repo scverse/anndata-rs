@@ -81,7 +81,7 @@ pub(crate) fn copy_axis_arrays(
 ) -> Result<()> {
     for (key, elem) in src.elems()? {
         let data = if select.iter().all(Option::is_none) {
-            elem.get::<ArrayData>()?
+            elem.read::<ArrayData>()?
         } else {
             let Some(shape) = elem.shape() else {
                 continue;

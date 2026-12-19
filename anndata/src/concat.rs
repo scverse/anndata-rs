@@ -118,7 +118,7 @@ where
         warn!("Some AnnData objects have no X matrix. The concatenated X matrix will be None.");
     } else {
         // the writer gets an iterator that stops at the first error, which is then returned
-        let xs = align_vars(adatas, &common_vars, |adata| adata.x()?.get());
+        let xs = align_vars(adatas, &common_vars, |adata| adata.x()?.read());
         itertools::process_results(xs, |iter| out.set_x_from_iter(iter))??;
     }
 
