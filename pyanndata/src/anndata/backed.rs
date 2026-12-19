@@ -83,6 +83,11 @@ impl AnnData {
             .extract()
     }
 
+    /// Borrow the inner Rust `AnnData` for the backend `B`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object has been closed.
     pub fn inner_ref<B: Backend>(
         &self,
     ) -> Result<anndata::container::Inner<'_, anndata::AnnData<B>>> {
@@ -93,6 +98,11 @@ impl AnnData {
             .inner()
     }
 
+    /// Open an existing file as an `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mode or backend is unknown, or the file cannot be opened.
     pub fn new_from(filename: PathBuf, mode: &str, backend: &str) -> Result<Self> {
         match backend {
             H5::NAME => {
@@ -129,6 +139,11 @@ impl<B: Backend> From<anndata::AnnData<B>> for AnnData {
 #[pymethods]
 #[allow(clippy::too_many_arguments)]
 impl AnnData {
+    /// Create a new `AnnData` object backed by `filename`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend is unknown, or creating the file or setting any of the given fields fails.
     #[new]
     #[pyo3(
         signature = (
@@ -180,6 +195,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// tuple[int, int]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn shape(&self) -> Result<(usize, usize)> {
         self.0.shape()
@@ -190,6 +209,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// int
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn n_obs(&self) -> Result<usize> {
         Ok(self.shape()?.0)
@@ -200,6 +223,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// int
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn n_vars(&self) -> Result<usize> {
         Ok(self.shape()?.1)
@@ -210,10 +237,19 @@ impl AnnData {
     /// Returns
     /// -------
     /// list[str]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read the observation names.
     #[getter]
     pub fn obs_names(&self) -> Result<Vec<String>> {
         Ok(self.0.obs_names()?.into_vec())
     }
+    /// Set the names of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `names` cannot be converted, or the backend fails to write the observation names.
     #[setter(obs_names)]
     pub fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         self.0.set_obs_names(names)
@@ -229,10 +265,19 @@ impl AnnData {
     /// Returns
     /// -------
     /// list[str]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read the variable names.
     #[getter]
     pub fn var_names(&self) -> Result<Vec<String>> {
         Ok(self.0.var_names()?.into_vec())
     }
+    /// Set the names of variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `names` cannot be converted, or the backend fails to write the variable names.
     #[setter(var_names)]
     pub fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         self.0.set_var_names(names)
@@ -248,16 +293,30 @@ impl AnnData {
     /// Returns
     /// -------
     /// `PyArrayElem`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `X`.
     #[getter(X)]
     pub fn get_x(&self) -> Result<Option<PyArrayElem>> {
         self.0.get_x()
     }
 
+    /// Take `X` out of the object, leaving it empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `X`.
     #[pyo3(text_signature = "($self)")]
     pub fn take_x(&self) -> Result<Option<PyArrayData>> {
         self.0.take_x()
     }
 
+    /// Set the data matrix `X`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `data` cannot be converted, or the backend fails to write `X`.
     #[setter(X)]
     pub fn set_x(&self, data: Option<PyArrayData>) -> Result<()> {
         self.0.set_x(data)
@@ -296,55 +355,114 @@ impl AnnData {
     /// Returns
     /// -------
     /// `PyElemCollection`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `uns`.
     #[getter(uns)]
     pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         self.0.get_uns()
     }
+    /// Set the unstructured annotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `uns` cannot be converted, or the backend fails to write `uns`.
     #[setter(uns)]
     pub fn set_uns(&self, uns: Option<HashMap<String, PyData>>) -> Result<()> {
         self.0.set_uns(uns)
     }
 
+    /// Get `obsm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `obsm`.
     #[getter(obsm)]
     pub fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsm()
     }
+    /// Set `obsm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `obsm` cannot be converted, or the backend fails to write `obsm`.
     #[setter(obsm)]
     pub fn set_obsm(&self, obsm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_obsm(obsm)
     }
 
+    /// Get `obsp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `obsp`.
     #[getter(obsp)]
     pub fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsp()
     }
+    /// Set `obsp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `obsp` cannot be converted, or the backend fails to write `obsp`.
     #[setter(obsp)]
     pub fn set_obsp(&self, obsp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_obsp(obsp)
     }
 
+    /// Get `varm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `varm`.
     #[getter(varm)]
     pub fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varm()
     }
+    /// Set `varm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `varm` cannot be converted, or the backend fails to write `varm`.
     #[setter(varm)]
     pub fn set_varm(&self, varm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_varm(varm)
     }
 
+    /// Get `varp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `varp`.
     #[getter(varp)]
     pub fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varp()
     }
+    /// Set `varp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `varp` cannot be converted, or the backend fails to write `varp`.
     #[setter(varp)]
     pub fn set_varp(&self, varp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_varp(varp)
     }
 
+    /// Get `layers`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or the backend fails to read `layers`.
     #[getter(layers)]
     pub fn get_layers(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_layers()
     }
+    /// Set `layers`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `layers` cannot be converted, or the backend fails to write `layers`.
     #[setter(layers)]
     pub fn set_layers(&self, layers: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_layers(layers)
@@ -370,6 +488,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// Optional[AnnData]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an index is invalid, the backend is unsupported, or writing the subset fails.
     #[pyo3(
         signature = (obs_indices=None, var_indices=None, *, out=None, inplace=true, backend=None),
         text_signature = "($self, obs_indices=None, var_indices=None, *, out=None, inplace=True, backend=None)",
@@ -410,6 +532,10 @@ impl AnnData {
     /// -------
     /// dict[str, `AnnData`]
     ///     A dictionary mapping each unique key to its corresponding `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `key` is not a valid grouping, or splitting or writing the output files fails.
     #[pyo3(
         signature = (key, out_dir="./".into()),
         text_signature = "($self, key, out_dir='./')",
@@ -432,6 +558,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// `PyChunkedMatrix`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnData` object is closed or `X` cannot be read in chunks.
     #[pyo3(
         signature = (chunk_size=500),
         text_signature = "($self, chunk_size=500)",
@@ -481,12 +611,20 @@ impl AnnData {
     }
 
     /// Close the `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if closing the underlying file fails.
     #[pyo3(text_signature = "($self)")]
     pub fn close(&self) -> Result<()> {
         self.0.close()
     }
 
     /// Reopen a closed `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the mode is unknown or the file cannot be reopened.
     #[pyo3(
         signature = (mode="r"),
         text_signature = "($self, mode='r')",
@@ -510,6 +648,10 @@ impl AnnData {
     ///     If None, writes the entire data matrix at once. Otherwise,
     ///     rites the data matrix in chunks of the specified size.
     ///     This can be useful for saving large datasets that do not fit into memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `partial` contains an invalid field, the backend is unsupported, or writing the file fails.
     #[pyo3(
         signature = (filename, backend=H5::NAME, partial=None, chunk_size=None),
         text_signature = "($self, filename, backend='hdf5', partial=None, chunk_size=None)",
@@ -570,6 +712,10 @@ impl AnnData {
     /// Returns
     /// -------
     /// AnnData
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `partial` contains an invalid field or reading the data into memory fails.
     #[pyo3(
         signature = (partial=None),
         text_signature = "($self, partial=None)",

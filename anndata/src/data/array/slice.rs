@@ -285,7 +285,11 @@ impl AsRef<SelectInfoElem> for SelectInfoElem {
 }
 
 impl SelectInfoElem {
-    /// Will panic if the index is out of bounds.
+    /// Check that the selection lies within `0..bound`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an index, or the end of a slice, exceeds `bound`.
     pub fn bound_check(&self, bound: usize) -> Result<()> {
         match self {
             SelectInfoElem::Index(index) => index.iter().try_for_each(|i| {
@@ -397,6 +401,10 @@ impl<'a> SelectInfoBounds<'a> {
     /// # Parameters
     /// - `select`: Reference to a selection, which may include indices and slices.
     /// - `shape`: Shape of the container being indexed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there are more selected axes than `shape` has, or a selection on an axis is out of bounds.
     pub fn new<S, E>(select: &'a S, shape: &Shape) -> Result<Self>
     where
         S: AsRef<[E]>,
@@ -514,6 +522,10 @@ pub enum SelectInfoElemBounds<'a> {
 impl<'a> SelectInfoElemBounds<'a> {
     /// Creates a new bound-aware selection element from a selection element and an axis bound.
     /// Fails if an index is out of bounds. Slices are clamped to the bound, like in Python.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an index is out of bounds, or a slice has a step of zero.
     pub fn new<S: AsRef<SelectInfoElem>>(select: &'a S, bound: usize) -> Result<Self> {
         Ok(match select.as_ref() {
             SelectInfoElem::Index(idx) => {

@@ -77,6 +77,11 @@ impl Index {
         }
     }
 
+    /// Select entries of the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is out of bounds, or has a zero step.
     pub fn select(&self, select: &SelectInfoElem) -> Result<Self> {
         Ok(match SelectInfoElemBounds::new(select, self.len())? {
             SelectInfoElemBounds::Slice(slice) if slice.step == 1 && slice.start < slice.end => {

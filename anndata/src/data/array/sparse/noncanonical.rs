@@ -37,6 +37,11 @@ pub enum DynCsrNonCanonical<I = u64> {
 }
 
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> DynCsrNonCanonical<I> {
+    /// Convert into a canonical sparse matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unchanged matrix as `Err` if it is not in canonical form (e.g. unsorted or duplicate column indices).
     pub fn canonicalize(self) -> Result<DynSparseMatrix<I>, Self> {
         macro_rules! fun {
             ($variant:ident, $data:expr) => {
@@ -256,6 +261,10 @@ impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
     }
 
     /// Checks the structure like [`CsMatI::try_new`] does, but allows unsorted or duplicate column indices.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the structure is invalid in a way other than unsorted or duplicate column indices.
     pub fn from_csr_data(
         num_rows: usize,
         num_cols: usize,
@@ -304,6 +313,11 @@ impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
         }
     }
 
+    /// Convert into a canonical CSR matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unchanged matrix as `Err` if it is not in canonical form (e.g. unsorted or duplicate column indices).
     pub fn canonicalize(self) -> Result<CsMatI<N, I, u64>, Self>
     where
         I: num::Integer,

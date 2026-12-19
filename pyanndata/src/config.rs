@@ -73,6 +73,10 @@ impl PyCompression {
 /// >>> anndata_rs.set_write_options({
 /// ...     "compression": anndata_rs.Compression.zstd(10)
 /// ... })
+///
+/// # Errors
+///
+/// Returns an error if `compression` or `block_size` is present but has an invalid type.
 #[pyfunction]
 #[pyo3(name = "set_write_options", signature = (config))]
 pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
@@ -107,6 +111,10 @@ pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
 /// Compression.zstd(5)
 /// >>> print(config["block_size"])
 /// None
+///
+/// # Errors
+///
+/// Returns an error if the result dictionary cannot be built.
 #[pyfunction]
 #[pyo3(name = "get_write_options")]
 pub fn py_get_default_write_config(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {

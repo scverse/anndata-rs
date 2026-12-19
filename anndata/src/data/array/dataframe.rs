@@ -234,6 +234,11 @@ impl DataFrameIndex {
         self.index.into_vec()
     }
 
+    /// Select entries of the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is out of bounds, or has a zero step.
     pub fn select(&self, select: &SelectInfoElem) -> Result<Self> {
         Ok(Self {
             index_name: self.index_name.clone(),

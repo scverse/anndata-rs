@@ -75,6 +75,11 @@ impl AnnDataSet {
             .extract()
     }
 
+    /// Borrow the inner Rust `AnnDataSet` for the backend `B`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object has been closed.
     pub fn inner_ref<B: Backend>(
         &self,
     ) -> Result<anndata::container::Inner<'_, anndata::AnnDataSet<B>>> {
@@ -101,6 +106,11 @@ pub enum AnnDataFile<'py> {
 
 #[pymethods]
 impl AnnDataSet {
+    /// Create a new `AnnDataSet` from component `AnnData` objects or files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend is unsupported, a component `AnnData` is closed or cannot be opened, or creating the dataset fails.
     #[new]
     #[pyo3(signature = (adatas, *, filename, add_key="sample", use_absolute_path=false, backend=None))]
     pub fn new(
@@ -140,6 +150,10 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// tuple[int, int]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn shape(&self) -> Result<(usize, usize)> {
         self.0.shape()
@@ -150,6 +164,10 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// int
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn n_obs(&self) -> Result<usize> {
         Ok(self.shape()?.0)
@@ -160,6 +178,10 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// int
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read the shape.
     #[getter]
     pub fn n_vars(&self) -> Result<usize> {
         Ok(self.shape()?.1)
@@ -170,10 +192,19 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// list[str]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read the observation names.
     #[getter]
     pub fn obs_names(&self) -> Result<Vec<String>> {
         Ok(self.0.obs_names()?.into_vec())
     }
+    /// Set the names of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `names` cannot be converted, or the backend fails to write the observation names.
     #[setter(obs_names)]
     pub fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         self.0.set_obs_names(names)
@@ -189,10 +220,19 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// list[str]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read the variable names.
     #[getter]
     pub fn var_names(&self) -> Result<Vec<String>> {
         Ok(self.0.var_names()?.into_vec())
     }
+    /// Set the names of variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `names` cannot be converted, or the backend fails to write the variable names.
     #[setter(var_names)]
     pub fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         self.0.set_var_names(names)
@@ -208,6 +248,10 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// `PyArrayElem`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `X`.
     #[getter(X)]
     pub fn get_x(&self) -> Result<Option<PyArrayElem>> {
         self.0.get_x()
@@ -246,46 +290,95 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// `PyElemCollection`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `uns`.
     #[getter(uns)]
     pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         self.0.get_uns()
     }
+    /// Set the unstructured annotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `uns` cannot be converted, or the backend fails to write `uns`.
     #[setter(uns)]
     pub fn set_uns(&self, uns: Option<HashMap<String, PyData>>) -> Result<()> {
         self.0.set_uns(uns)
     }
 
+    /// Get `obsm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `obsm`.
     #[getter(obsm)]
     pub fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsm()
     }
+    /// Set `obsm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `obsm` cannot be converted, or the backend fails to write `obsm`.
     #[setter(obsm)]
     pub fn set_obsm(&self, obsm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_obsm(obsm)
     }
 
+    /// Get `obsp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `obsp`.
     #[getter(obsp)]
     pub fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsp()
     }
+    /// Set `obsp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `obsp` cannot be converted, or the backend fails to write `obsp`.
     #[setter(obsp)]
     pub fn set_obsp(&self, obsp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_obsp(obsp)
     }
 
+    /// Get `varm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `varm`.
     #[getter(varm)]
     pub fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varm()
     }
+    /// Set `varm`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `varm` cannot be converted, or the backend fails to write `varm`.
     #[setter(varm)]
     pub fn set_varm(&self, varm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_varm(varm)
     }
 
+    /// Get `varp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the backend fails to read `varp`.
     #[getter(varp)]
     pub fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varp()
     }
+    /// Set `varp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `varp` cannot be converted, or the backend fails to write `varp`.
     #[setter(varp)]
     pub fn set_varp(&self, varp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
         self.0.set_varp(varp)
@@ -296,12 +389,20 @@ impl AnnDataSet {
     /// Returns
     /// -------
     /// `StackedAnnData`
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or the component `AnnData` objects cannot be accessed.
     #[getter(adatas)]
     pub fn adatas(&self) -> Result<StackedAnnData> {
         self.0.get_adatas()
     }
 
     /// Convert `AnnDataSet` to `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an index is invalid, the backend is unsupported, or reading or writing the data fails.
     #[pyo3(
         signature = (obs_indices=None, var_indices=None, copy_x=true, file=None, backend=None),
         text_signature = "($self, obs_indices=None, var_indices=None, copy_x=True, file=None, backed=None)",
@@ -342,6 +443,10 @@ impl AnnDataSet {
     /// -------
     /// dict[str, `AnnData`]
     ///     A dictionary mapping each unique key to its corresponding `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `key` is not a valid grouping, or splitting or writing the output files fails.
     #[pyo3(
         signature = (key, out_dir="./".into()),
         text_signature = "($self, key, out_dir='./')",
@@ -358,6 +463,10 @@ impl AnnDataSet {
     /// ----------
     /// `chunk_size` : int
     ///     Row size of a single chunk. Default: 500.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object is closed or `X` cannot be read in chunks.
     #[pyo3(
         signature = (chunk_size=500, /),
         text_signature = "($self, chunk_size=500, /)",
@@ -379,6 +488,10 @@ impl AnnDataSet {
     }
 
     /// Close the `AnnDataSet` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if closing the underlying file fails.
     #[pyo3(text_signature = "($self)")]
     pub fn close(&self) -> Result<()> {
         self.0.close()

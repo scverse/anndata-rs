@@ -122,6 +122,10 @@ impl PyArrayElem {
     /// Returns
     /// -------
     /// An iterator, of which the elements are matrices.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the matrix cannot be read in chunks.
     #[pyo3(text_signature = "($self, chunk_size)")]
     pub fn chunked(&self, chunk_size: usize) -> Result<PyChunkedArray> {
         self.0.chunked(chunk_size)
@@ -210,6 +214,10 @@ impl PyAxisArrays {
     /// Returns
     /// -------
     /// List[str]
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the keys cannot be read from the backend.
     #[pyo3(text_signature = "($self)")]
     pub fn keys(&self) -> Result<Vec<String>> {
         self.0.keys()
@@ -284,6 +292,11 @@ impl<T: ElemCollectionTrait + 'static> From<T> for PyElemCollection {
 
 #[pymethods]
 impl PyElemCollection {
+    /// Return the keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the keys cannot be read from the backend.
     pub fn keys(&self) -> Result<Vec<String>> {
         self.0.keys()
     }

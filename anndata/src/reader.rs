@@ -22,6 +22,11 @@ pub struct MMReader {
 }
 
 impl MMReader {
+    /// Open a Matrix Market file for reading (gzip is detected automatically).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be opened.
     pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         Ok(Self {
             reader: open_file(path)?,
@@ -31,11 +36,21 @@ impl MMReader {
         })
     }
 
+    /// Read observation names from the first tab-separated column of the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read.
     pub fn obs_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.obs_names = Some(read_names(path)?);
         Ok(self)
     }
 
+    /// Read variable names from the first tab-separated column of the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read.
     pub fn var_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.var_names = Some(read_names(path)?);
         Ok(self)
@@ -46,6 +61,11 @@ impl MMReader {
         self
     }
 
+    /// Read the matrix and write it to `output`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the Matrix Market data is malformed or unsupported, or writing to `output` fails.
     pub fn finish<O: AnnDataOp>(mut self, output: &O) -> Result<()> {
         if self.sorted {
             let (sym_mode, data_type) = read_header(&mut self.reader)?;

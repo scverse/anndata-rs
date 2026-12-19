@@ -29,9 +29,8 @@ pub enum DataType {
 impl DataType {
     pub fn scalar_type(&self) -> Option<ScalarType> {
         match self {
-            DataType::Array(t) => Some(*t),
             DataType::CsrMatrix { dtype, .. } | DataType::CscMatrix { dtype, .. } => Some(*dtype),
-            DataType::Scalar(t) => Some(*t),
+            DataType::Array(t) | DataType::Scalar(t) => Some(*t),
             _ => None,
         }
     }
@@ -104,14 +103,17 @@ impl ScalarType {
         )
     }
 
+    #[must_use]
     pub fn is_floating(&self) -> bool {
         matches!(self, ScalarType::F32 | ScalarType::F64)
     }
 
+    #[must_use]
     pub fn is_bool(&self) -> bool {
         matches!(self, ScalarType::Bool)
     }
 
+    #[must_use]
     pub fn is_string(&self) -> bool {
         matches!(self, ScalarType::String)
     }
@@ -152,12 +154,20 @@ pub trait BackendData:
     }
 
     /// Convert to opaque array representation.
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a>;
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_>;
 
     /// Convert from opaque representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `x` is not of this type.
     fn from_dyn(x: DynScalar) -> Result<Self>;
 
     /// Convert from opaque array representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `x` is not an array of this type.
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
 }
 
@@ -168,7 +178,7 @@ impl BackendData for i8 {
         DynScalar::I8(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::I8(arr)
     }
 
@@ -196,7 +206,7 @@ impl BackendData for i16 {
         DynScalar::I16(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::I16(arr)
     }
 
@@ -224,7 +234,7 @@ impl BackendData for i32 {
         DynScalar::I32(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::I32(arr)
     }
 
@@ -252,7 +262,7 @@ impl BackendData for i64 {
         DynScalar::I64(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::I64(arr)
     }
 
@@ -280,7 +290,7 @@ impl BackendData for u8 {
         DynScalar::U8(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::U8(arr)
     }
 
@@ -308,7 +318,7 @@ impl BackendData for u16 {
         DynScalar::U16(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::U16(arr)
     }
 

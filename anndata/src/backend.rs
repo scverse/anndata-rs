@@ -64,6 +64,7 @@ pub fn set_default_write_config(config: WriteConfig) {
 }
 
 /// Get the current default write configuration.
+#[must_use]
 pub fn get_default_write_config() -> WriteConfig {
     DEFAULT_WRITE_CONFIG.with(|c| c.borrow().clone())
 }
@@ -82,12 +83,24 @@ pub trait Backend: 'static {
     type Dataset: DatasetOp<Self> + AttributeOp<Self> + Send + Sync;
 
     /// Create a new file at the given path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be created at `path`, e.g. it already exists or the location is not writable.
     fn new<P: AsRef<Path>>(path: P) -> Result<Self::Store>;
 
     /// Opens a file as read-only, file must exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file does not exist or cannot be opened.
     fn open<P: AsRef<Path>>(path: P) -> Result<Self::Store>;
 
     /// Opens a file as read/write, file must exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file does not exist or cannot be opened for writing.
     fn open_rw<P: AsRef<Path>>(path: P) -> Result<Self::Store>;
 }
 
@@ -96,38 +109,76 @@ pub trait StoreOp<B: Backend + ?Sized> {
     fn filename(&self) -> PathBuf;
 
     /// Close the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to close the file.
     fn close(self) -> Result<()>;
 }
 
 pub trait GroupOp<B: Backend + ?Sized> {
     /// List all groups and datasets in this group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to list the group's children.
     fn list(&self) -> Result<Vec<String>>;
 
     /// Create a new group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the group cannot be created, e.g. `name` already exists.
     fn new_group(&self, name: &str) -> Result<B::Group>;
 
     /// Open an existing group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the group does not exist or cannot be opened.
     fn open_group(&self, name: &str) -> Result<B::Group>;
 
     /// Create an empty dataset holding an array value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset cannot be created, e.g. `name` already exists.
     fn new_empty_dataset<T: BackendData>(
         &self,
         name: &str,
         shape: &Shape,
         config: WriteConfig,
     ) -> Result<B::Dataset>;
+    /// Open an existing dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset does not exist or cannot be opened.
     fn open_dataset(&self, name: &str) -> Result<B::Dataset>;
 
     /// Delete a group or dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete `name`.
     fn delete(&self, name: &str) -> Result<()>;
 
     /// Check if a group or dataset exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to check for `name`.
     fn exists(&self, name: &str) -> Result<bool>;
 
-    fn new_array_dataset<'a, D, Dim>(
+    /// Create a dataset named `name` and write `arr` to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset cannot be created or the array cannot be written.
+    fn new_array_dataset<D, Dim>(
         &self,
         name: &str,
-        arr: CowArray<'a, D, Dim>,
+        arr: CowArray<'_, D, Dim>,
         config: WriteConfig,
     ) -> Result<B::Dataset>
     where
@@ -141,6 +192,11 @@ pub trait GroupOp<B: Backend + ?Sized> {
         Ok(dataset)
     }
 
+    /// Create a scalar dataset named `name` holding `data`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset cannot be created or the scalar cannot be written.
     fn new_scalar_dataset<D: BackendData>(&self, name: &str, data: &D) -> Result<B::Dataset> {
         self.new_array_dataset(name, arr0(data.clone()).into(), get_default_write_config())
     }
@@ -148,16 +204,34 @@ pub trait GroupOp<B: Backend + ?Sized> {
 
 pub trait AttributeOp<B: Backend + ?Sized> {
     /// Returns the Root.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the store cannot be obtained from the backend.
     fn store(&self) -> Result<B::Store>;
 
     /// Returns the path of the location relative to the file root.
     fn path(&self) -> PathBuf;
 
     /// Write a attribute at a given location.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the attribute cannot be written.
     fn new_json_attr(&mut self, name: &str, value: &Value) -> Result<()>;
 
+    /// Read the attribute `name` as a JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the attribute does not exist or cannot be read.
     fn get_json_attr(&self, name: &str) -> Result<Value>;
 
+    /// Read the attribute `name` and deserialize it into `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the attribute does not exist, cannot be read, or cannot be deserialized into `T`.
     fn get_attr<'de, T>(&self, name: &str) -> Result<T>
     where
         T: Deserialize<'de>,
@@ -166,6 +240,11 @@ pub trait AttributeOp<B: Backend + ?Sized> {
         T::deserialize(value).map_err(Into::into)
     }
 
+    /// Write the attribute `name` from any value convertible to JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the attribute cannot be written.
     fn new_attr<T: Into<Value>>(&mut self, name: &str, value: T) -> Result<()> {
         self.new_json_attr(name, &value.into())
     }
@@ -174,8 +253,18 @@ pub trait AttributeOp<B: Backend + ?Sized> {
 pub trait DatasetOp<B: Backend + ?Sized> {
     // Required methods
 
+    /// The scalar type of the stored elements.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dtype cannot be read from the backend.
     fn dtype(&self) -> Result<ScalarType>;
     fn shape(&self) -> Shape;
+    /// Resize the dataset to `shape`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset cannot be resized to `shape`.
     fn reshape(&mut self, shape: &Shape) -> Result<()>;
 
     /// The shape of the blocks the dataset is stored in, each best written in one call.
@@ -184,12 +273,22 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         None
     }
 
+    /// Write `arr` into the part of the dataset given by `selection`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid for the dataset or the backend fails to write.
     fn write_array_slice<S, T, D>(&self, arr: CowArray<'_, T, D>, selection: &[S]) -> Result<()>
     where
         T: BackendData,
         S: AsRef<SelectInfoElem>,
         D: Dimension;
 
+    /// Read the part of the dataset given by `selection`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid for the dataset or the backend fails to read.
     fn read_array_slice<T: BackendData, S, D>(&self, selection: &[S]) -> Result<Array<T, D>>
     where
         S: AsRef<SelectInfoElem>,
@@ -197,6 +296,11 @@ pub trait DatasetOp<B: Backend + ?Sized> {
 
     // Optional methods
 
+    /// Read the part of the dataset given by `selection` with its stored dtype.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid, the dtype cannot be determined, or the backend fails to read.
     fn read_dyn_array_slice<S>(&self, selection: &[S]) -> Result<DynArray>
     where
         S: AsRef<SelectInfoElem>,
@@ -209,6 +313,11 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         Ok(crate::macros::dyn_match!(self.dtype()?, ScalarType, fun))
     }
 
+    /// Read the part of the dataset given by `selection`, converting to `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid, the backend fails to read, or the data cannot be converted to `T`.
     fn read_array_slice_cast<T, D, S>(&self, selection: &[S]) -> Result<Array<T, D>>
     where
         DynArray: ArrayConvert<Array<T, D>>,
@@ -218,6 +327,11 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         self.read_dyn_array_slice(selection)?.try_convert()
     }
 
+    /// Read the whole dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the dataset or `D` does not match its dimensionality.
     fn read_array<T: BackendData, D>(&self) -> Result<Array<T, D>>
     where
         D: Dimension,
@@ -225,10 +339,20 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         self.read_array_slice(SelectInfo::full_slice(self.shape().ndim()).as_ref())
     }
 
+    /// Read the whole dataset with its stored dtype.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the dataset.
     fn read_dyn_array(&self) -> Result<DynArray> {
         self.read_dyn_array_slice(SelectInfo::full_slice(self.shape().ndim()).as_ref())
     }
 
+    /// Read the whole dataset, converting to `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the dataset or the data cannot be converted to `T`.
     fn read_array_cast<T, D>(&self) -> Result<Array<T, D>>
     where
         DynArray: ArrayConvert<Array<T, D>>,
@@ -237,10 +361,20 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         self.read_dyn_array()?.try_convert()
     }
 
+    /// Read the dataset as a scalar.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset is not a scalar or the backend fails to read it.
     fn read_scalar<T: BackendData>(&self) -> Result<T> {
         self.read_array::<T, Ix0>().map(|x| x.into_scalar())
     }
 
+    /// Write `arr` over the whole dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the array.
     fn write_array<D, Dim>(&self, arr: CowArray<'_, D, Dim>) -> Result<()>
     where
         D: BackendData,
@@ -302,6 +436,11 @@ impl<B: Backend> AttributeOp<B> for DataContainer<B> {
 }
 
 impl<B: Backend> DataContainer<B> {
+    /// Open the group or dataset `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `name` does not exist in the group, or it can be opened neither as a dataset nor as a group.
     pub fn open<G: GroupOp<B>>(group: &G, name: &str) -> Result<Self> {
         if group.exists(name)? {
             match group.open_dataset(name) {
@@ -320,12 +459,22 @@ impl<B: Backend> DataContainer<B> {
         }
     }
 
-    pub fn delete(container: DataContainer<B>) -> Result<()> {
+    /// Delete the container from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the container is `Null` or the backend fails to delete it.
+    pub fn delete(container: &DataContainer<B>) -> Result<()> {
         container
             .store()?
             .delete(&container.path().to_string_lossy())
     }
 
+    /// The encoding type of the container.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the container is `Null`, the encoding type is unsupported, or the backend fails to read the required attributes or datasets.
     pub fn encoding_type(&self) -> Result<DataType> {
         let enc = match self {
             DataContainer::Group(group) => group
@@ -358,6 +507,11 @@ impl<B: Backend> DataContainer<B> {
         Ok(ty)
     }
 
+    /// The container as a group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the container is not a group.
     pub fn as_group(&self) -> Result<&B::Group> {
         match self {
             Self::Group(x) => Ok(x),
@@ -365,6 +519,11 @@ impl<B: Backend> DataContainer<B> {
         }
     }
 
+    /// The container as a dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the container is not a dataset.
     pub fn as_dataset(&self) -> Result<&B::Dataset> {
         match self {
             Self::Dataset(x) => Ok(x),
@@ -374,6 +533,10 @@ impl<B: Backend> DataContainer<B> {
 }
 
 /// Open every child of `group` in parallel and convert it with `f`.
+///
+/// # Errors
+///
+/// Returns an error if the group cannot be listed or any child fails to open or convert.
 pub fn read_containers<B: Backend, T: Send>(
     group: &B::Group,
     f: impl Fn(DataContainer<B>) -> Result<T> + Sync + Send,

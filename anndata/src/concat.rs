@@ -33,6 +33,10 @@ pub enum JoinType {
 /// - `label`: An optional label for the keys column in `obs`.
 /// - `keys`: An optional slice of keys to label each AnnData object in `obs`.
 /// - `out`: The output AnnData object to store the concatenated result.
+///
+/// # Errors
+///
+/// Returns an error if the inputs are empty or inconsistent, or reading from the inputs or writing to `out` fails.
 pub fn concat<A, O, S>(
     adatas: &[A],
     join: JoinType,

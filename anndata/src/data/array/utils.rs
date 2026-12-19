@@ -32,6 +32,11 @@ pub struct ExtendableDataset<B: Backend, T> {
 }
 
 impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
+    /// Create an extendable dataset named `name` in `group` with the given capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to create the dataset.
     pub fn with_capacity<G>(group: &G, name: &str, capacity: Shape) -> Result<Self>
     where
         G: GroupOp<B>,
@@ -83,6 +88,11 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
         Ok(())
     }
 
+    /// Append `data` along `axis`, growing the dataset if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the shapes of the existing data and `data` differ on a non-extended axis, or the backend fails to resize or write the dataset.
     pub fn extend<'a, D: RemoveAxis>(
         &mut self,
         axis: usize,
@@ -115,6 +125,11 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
         Ok(())
     }
 
+    /// Trim the dataset to its final size and return it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to resize the dataset.
     pub fn finish(mut self) -> Result<B::Dataset> {
         self.dataset.reshape(&self.size)?;
         Ok(self.dataset)
@@ -268,6 +283,11 @@ where
     }
 }
 
+/// Build a CSR matrix, falling back to a non-canonical one if column indices are duplicated.
+///
+/// # Errors
+///
+/// Returns an error if the CSR structure is invalid.
 pub fn from_csr_data<T>(
     nrows: usize,
     ncols: usize,

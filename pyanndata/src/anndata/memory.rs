@@ -51,12 +51,22 @@ impl<'py> IntoPyObject<'py> for PyAnnData<'py> {
 }
 
 impl<'py> PyAnnData<'py> {
+    /// Create an empty in-memory Python `AnnData`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `anndata` Python package cannot be imported or `anndata.AnnData()` fails.
     pub fn new(py: Python<'py>) -> PyResult<Self> {
         PyModule::import(py, "anndata")?
             .call_method0("AnnData")?
             .extract()
     }
 
+    /// Copy a backed `AnnData` (or the fields selected by `partial`) into a Python `AnnData`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading from `inner` fails or setting a field on the Python `AnnData` fails.
     pub fn from_anndata<B: Backend>(
         py: Python<'py>,
         inner: &anndata::AnnData<B>,

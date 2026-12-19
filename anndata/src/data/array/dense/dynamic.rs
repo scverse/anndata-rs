@@ -142,6 +142,11 @@ macro_rules! impl_dynarray_into_array{
     };
     ($variant:ident, $scalar_ty:ident) => {
         paste! {
+            /// Get the array as the given scalar type.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error if the array has a different scalar type.
             pub fn [<as_ $scalar_ty:lower>](&self) -> Result<&ArrayD<$scalar_ty>> {
                 match self {
                     DynArray::$variant(x) => Ok(x),
@@ -412,6 +417,11 @@ impl_dyn_cowarray_convert!(
 /// `ArrayConvert` trait for converting dynamic arrays to concrete arrays.
 /// The `try_convert` method performs the conversion and returns the result.
 pub trait ArrayConvert<T> {
+    /// Convert the dynamic array into `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the conversion is not possible (e.g. the types are incompatible or a value does not fit the target type).
     fn try_convert(self) -> Result<T>;
 }
 

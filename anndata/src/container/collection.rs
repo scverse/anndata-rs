@@ -108,12 +108,22 @@ impl<B: Backend> ElemCollection<B> {
         self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
+    /// Open the collection stored in `container`, reading all its elements.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the group or one of its elements.
     pub fn new(container: B::Group) -> Result<Self> {
         let data = read_containers(&container, Elem::try_from)?;
         let collection = InnerElemCollection { container, data };
         Ok(Self(Slot::new(collection)))
     }
 
+    /// Delete the collection from the backend and drop it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
     pub fn clear(&self) -> Result<()> {
         self.0
             .lock()
@@ -164,6 +174,11 @@ impl Dim {
         self.lock().get()
     }
 
+    /// Set the dimension to `n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dimension is already set to a different value.
     pub fn try_set(&self, n: usize) -> Result<()> {
         self.lock().try_set(n)
     }
@@ -494,6 +509,11 @@ impl<B: Backend> AxisArrays<B> {
         self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
+    /// Open the axis arrays stored in `group`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the arrays, or their shapes are inconsistent with each other or with `dim1`/`dim2`.
     pub fn new(
         group: B::Group,
         axis: Axis,
@@ -549,6 +569,11 @@ impl<B: Backend> AxisArrays<B> {
         Ok(Self(Slot::new(arrays)))
     }
 
+    /// Delete the arrays from the backend and drop them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
     pub fn clear(&self) -> Result<()> {
         self.0
             .lock()

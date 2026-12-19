@@ -455,7 +455,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             D: Dimension,
         {
             let sel = SelectInfoBounds::new(&selection, &dataset.shape())?;
-            if let Some(subset) = to_array_subset(sel) {
+            if let Some(subset) = to_array_subset(&sel) {
                 let arr = dataset
                     .dataset
                     .retrieve_array_subset_sharded_opt::<ndarray::ArrayD<T>>(
@@ -605,7 +605,7 @@ fn canoincalize_path(path: &str) -> Cow<'_, str> {
     }
 }
 
-fn to_array_subset(info: SelectInfoBounds) -> Option<ArraySubset> {
+fn to_array_subset(info: &SelectInfoBounds) -> Option<ArraySubset> {
     let ranges = info
         .iter()
         .map(|x| {
