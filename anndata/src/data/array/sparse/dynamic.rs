@@ -174,9 +174,7 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Indexable
     for DynSparseMatrix<T>
 {
     fn get(&self, index: &[usize]) -> Option<DynScalar> {
-        if index.len() != 2 {
-            panic!("index must have length 2");
-        }
+        assert!(index.len() == 2, "index must have length 2");
         macro_rules! fun {
             ($variant:ident, $data:expr) => {
                 $data.get(index[0], index[1]).map(|v| v.as_dyn())

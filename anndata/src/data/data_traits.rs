@@ -39,7 +39,7 @@ impl MetaData {
         loc.new_attr("encoding-type", self.encoding_type)?;
         loc.new_attr("encoding-version", self.version)?;
         if let Some(metadata) = self.metadata {
-            for (key, value) in metadata.into_iter() {
+            for (key, value) in metadata {
                 loc.new_attr(&key, value)?;
             }
         }

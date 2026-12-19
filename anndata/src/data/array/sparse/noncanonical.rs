@@ -494,7 +494,9 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 },
                 || read_indices_slice::<B, _, I, _>(&group.open_dataset("indices")?, &[&slice]),
             );
-            indptr.iter_mut().for_each(|x| *x -= lo);
+            for x in &mut indptr {
+                *x -= lo;
+            }
             Self::from_csr_data(indptr.len() - 1, shape[1], indptr, indices?, data?)?.select_axis(
                 1,
                 info.get(1).map_or(&SelectInfoElem::full(), AsRef::as_ref),

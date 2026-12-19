@@ -727,11 +727,9 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
             DataType::CsrMatrix { .. } | DataType::CscMatrix { .. } => {
                 let selection = [
                     info.first()
-                        .map(|x| x.as_ref().clone())
-                        .unwrap_or_else(SelectInfoElem::full),
+                        .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
                     info.get(1)
-                        .map(|x| x.as_ref().clone())
-                        .unwrap_or_else(SelectInfoElem::full),
+                        .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
                 ];
 
                 if selection.iter().all(SelectInfoElem::is_full) {
@@ -759,12 +757,13 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                             .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
                     }
                 } else {
+                    type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
+
                     let group = container.as_group()?;
                     let indptr_ds = group.open_dataset("indptr")?;
                     let data_ds = group.open_dataset("data")?;
                     let indices_ds = group.open_dataset("indices")?;
 
-                    type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
                     let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
                         .par_iter()
                         .map(|&(start, end)| {
@@ -841,7 +840,7 @@ impl<N: BackendData, T: BackendData + SpIndex> crate::data::data_traits::Indexab
     for CsMatI<N, T, u64>
 {
     fn get(&self, index: &[usize]) -> Option<crate::data::DynScalar> {
-        self.get(index[0], index[1]).map(|v| v.as_dyn())
+        self.get(index[0], index[1]).map(BackendData::as_dyn)
     }
 }
 

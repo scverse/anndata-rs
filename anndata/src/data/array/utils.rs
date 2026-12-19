@@ -93,11 +93,7 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
     /// # Errors
     ///
     /// Returns an error if the shapes of the existing data and `data` differ on a non-extended axis, or the backend fails to resize or write the dataset.
-    pub fn extend<'a, D: RemoveAxis>(
-        &mut self,
-        axis: usize,
-        data: ArrayView<'a, T, D>,
-    ) -> Result<()> {
+    pub fn extend<D: RemoveAxis>(&mut self, axis: usize, data: ArrayView<'_, T, D>) -> Result<()> {
         if !data.is_empty() {
             let (new_size, slice): (Vec<usize>, SmallVec<[SelectInfoElem; 3]>) = self
                 .size
@@ -300,7 +296,7 @@ where
     CsrNonCanonical<T>: Into<ArrayData>,
 {
     match check_format(nrows, ncols, &indptr, &indices) {
-        Ok(_) => {
+        Ok(()) => {
             let indptr_u64 = super::sparse::vec_usize_to_u64(indptr);
             let indices_u64 = super::sparse::vec_usize_to_u64(indices);
             let csr = CsMatI::new((nrows, ncols), indptr_u64, indices_u64, data);
@@ -329,6 +325,7 @@ where
     Ix: Integer + ToPrimitive + Copy,
     Iptr: Integer + ToPrimitive,
 {
+    #[allow(clippy::enum_glob_use)]
     use FormatError::*;
 
     if indptr.len() != nrows + 1 {
@@ -337,8 +334,8 @@ where
 
     // Check that the first and last offsets conform to the specification
     {
-        let first_offset_ok = indptr.first().and_then(|x| x.to_usize()) == Some(0);
-        let last_offset_ok = indptr.last().and_then(|x| x.to_usize()) == Some(indices.len());
+        let first_offset_ok = indptr.first().and_then(ToPrimitive::to_usize) == Some(0);
+        let last_offset_ok = indptr.last().and_then(ToPrimitive::to_usize) == Some(indices.len());
         if !first_offset_ok || !last_offset_ok {
             return Err(InvalidOffsetFirstLast);
         }

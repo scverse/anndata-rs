@@ -7,6 +7,7 @@ use ndarray::Slice;
 use smallvec::SmallVec;
 use std::borrow::Borrow;
 use std::cmp::Eq;
+use std::fmt::Display;
 use std::hash::Hash;
 use std::ops::Deref;
 use std::{collections::HashMap, ops::Range};
@@ -147,10 +148,19 @@ impl Index {
 
     pub fn iter(&self) -> Box<dyn Iterator<Item = String> + '_> {
         match self {
+            Index::Intervals(map) => Box::new(
+                map.intervals
+                    .iter()
+                    .flat_map(|(k, interval)| interval_names(k, interval.clone())),
+            ),
             Index::List(list) => Box::new(list.items.iter().cloned()),
-            _ => self.clone().into_iter(),
+            Index::Range(range) => Box::new(range.clone().map(|i| i.to_string())),
         }
     }
+}
+
+fn interval_names(name: impl Display, interval: Interval) -> impl Iterator<Item = String> {
+    interval.map(move |(start, end)| format!("{name}:{start}-{end}"))
 }
 
 impl From<Vec<String>> for Index {
@@ -190,18 +200,27 @@ impl<S: Into<String>> FromIterator<(S, Interval)> for Index {
 
 impl IntoIterator for Index {
     type Item = String;
-    type IntoIter = Box<dyn Iterator<Item = String>>;
+    type IntoIter = Box<dyn Iterator<Item = String> + 'static>;
 
     fn into_iter(self) -> Self::IntoIter {
         match self {
-            Index::Intervals(map) => {
-                Box::new(map.intervals.into_iter().flat_map(|(k, interval)| {
-                    interval.map(move |(start, end)| format!("{k}:{start}-{end}"))
-                }))
-            }
+            Index::Intervals(map) => Box::new(
+                map.intervals
+                    .into_iter()
+                    .flat_map(|(k, interval)| interval_names(k, interval)),
+            ),
             Index::List(list) => Box::new(list.items.into_iter()),
             Index::Range(range) => Box::new(range.map(|i| i.to_string())),
         }
+    }
+}
+
+impl<'a> IntoIterator for &'a Index {
+    type Item = String;
+    type IntoIter = Box<dyn Iterator<Item = String> + 'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
@@ -344,7 +363,7 @@ impl<K: Hash + Eq> List<K> {
         K: Borrow<Q>,
         Q: ?Sized + Hash + Eq,
     {
-        self.index_map.get(item).cloned()
+        self.index_map.get(item).copied()
     }
 }
 
