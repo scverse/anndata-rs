@@ -18,7 +18,6 @@ use polars::{
     df,
     prelude::{Column, DataFrame},
 };
-use smallvec::SmallVec;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -31,14 +30,17 @@ pub struct AnnDataSet<B: Backend> {
 
 impl<B: Backend> std::fmt::Display for AnnDataSet<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let adatas = self.anndatas.lock();
+        let Some(adatas) = adatas.as_ref() else {
+            return write!(f, "closed AnnDataSet object");
+        };
         write!(
             f,
             "AnnDataSet object with n_obs x n_vars = {} x {} backed at '{}'",
-            self.n_obs(),
-            self.n_vars(),
+            adatas.n_obs,
+            adatas.n_vars,
             self.annotation.filename().display(),
         )?;
-        let adatas = self.anndatas.inner();
         if !adatas.is_empty() {
             write!(f, "\ncontains {} AnnData objects", adatas.len(),)?;
         }
@@ -140,7 +142,7 @@ impl<B: Backend> AnnDataSet<B> {
         let mut annotation = AnnData::new(filename)?;
 
         // Set VAR.
-        let var_names = adatas.peek().context("no AnnData objects")?.1.var_names();
+        let var_names = adatas.peek().context("no AnnData objects")?.1.var_names()?;
         let n_vars = var_names.len();
         annotation.n_vars = Dim::new(n_vars);
         if !var_names.is_empty() {
@@ -151,7 +153,7 @@ impl<B: Backend> AnnDataSet<B> {
         let mut file_keys = Vec::new();
         let mut files = Vec::new();
         let mut add_keys = Vec::new();
-        let mut xs = SmallVec::new();
+        let mut xs = Vec::new();
         let mut obs_names = Vec::new();
         let mut obs = Vec::new();
         let mut obsm = Vec::new();
@@ -159,21 +161,21 @@ impl<B: Backend> AnnDataSet<B> {
 
         for (key, adata) in adatas {
             ensure!(
-                adata.var_names() == var_names,
+                adata.var_names()? == var_names,
                 "var_names mismatch when stacking AnnData objects"
             );
 
-            n_obs += adata.n_obs();
+            n_obs += adata.n_obs()?;
             xs.push(adata.get_x().clone());
             adata
-                .obs_names()
+                .obs_names()?
                 .into_iter()
                 .for_each(|x| obs_names.push(x.clone()));
             obs.push(adata.obs.clone());
             obsm.push(adata.obsm.clone());
             uns.push(adata.uns.clone());
 
-            add_keys.extend(vec![key.to_string(); adata.n_obs()]);
+            add_keys.extend(vec![key.to_string(); adata.n_obs()?]);
             file_keys.push(key.to_string());
             files.push(adata.file);
         }
@@ -196,7 +198,7 @@ impl<B: Backend> AnnDataSet<B> {
                 anyhow::Ok(filename.display().to_string())
             })
             .try_collect()?;
-        annotation.uns().add(
+        annotation.uns()?.add(
             "AnnDataSet",
             df!("keys" => file_keys, "file_path" => filenames)?,
         )?;
@@ -204,9 +206,9 @@ impl<B: Backend> AnnDataSet<B> {
         // Add shared uns elements.
         let shared_keys: HashSet<String> = uns
             .iter()
-            .map(|x| x.keys().into_iter().collect::<HashSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect())
-            .unwrap_or(HashSet::new());
+            .map(|x| x.keys().map(HashSet::from_iter))
+            .process_results(|sets| sets.reduce(|a, b| a.intersection(&b).cloned().collect()))?
+            .unwrap_or_default();
         for key in shared_keys {
             let get = |x: &ElemCollection<B>| {
                 x.get_item::<Data>(&key)?
@@ -215,7 +217,7 @@ impl<B: Backend> AnnDataSet<B> {
             if uns.iter().map(get).process_results(|mut x| x.all_equal())?
                 && let Some(first) = uns.first()
             {
-                annotation.uns().add(&key, get(first)?)?;
+                annotation.uns()?.add(&key, get(first)?)?;
             }
         }
 
@@ -223,7 +225,7 @@ impl<B: Backend> AnnDataSet<B> {
             files,
             n_obs,
             n_vars,
-            x: StackedArrayElem::new(xs)?,
+            x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
             obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
         };
@@ -262,8 +264,8 @@ impl<B: Backend> AnnDataSet<B> {
             })
             .collect::<Result<_>>()?;
 
-        let n_obs = annotation.n_obs();
-        let n_vars = annotation.n_vars();
+        let n_obs = annotation.n_obs()?;
+        let n_vars = annotation.n_vars()?;
         Ok(Self {
             annotation,
             anndatas: Slot::new(StackedAnnData::new(files, n_obs, n_vars)?),
@@ -274,10 +276,10 @@ impl<B: Backend> AnnDataSet<B> {
     pub fn to_adata<O: Backend, P: AsRef<Path>>(&self, out: P, copy_x: bool) -> Result<AnnData<O>> {
         self.annotation.write::<O, _>(&out, None, None)?;
         let adata = AnnData::open(O::open_rw(&out)?)?;
-        if copy_x {
-            adata.set_x_from_iter::<_, ArrayData>(
-                self.anndatas.inner().x.chunked(500).map(|x| x.0),
-            )?;
+        if copy_x && let Some(x) = &self.anndatas.inner()?.x {
+            x.chunked::<ArrayData>(500)?
+                .map_ok(|x| x.0)
+                .process_results(|iter| adata.set_x_from_iter(iter))??;
         }
         Ok(adata)
     }
@@ -290,24 +292,18 @@ impl<B: Backend> AnnDataSet<B> {
     {
         self.annotation.write_select::<O, _, _>(&select, &out)?;
         let adata = AnnData::open(O::open_rw(&out)?)?;
-        if copy_x
-            && let Some(x) = self
-                .anndatas
-                .inner()
-                .x
-                .select::<ArrayData, _>(select.as_ref())?
-        {
-            adata.set_x(x)?;
+        if copy_x && let Some(x) = &self.anndatas.inner()?.x {
+            adata.set_x(x.select::<ArrayData, _>(select.as_ref())?)?;
         }
         Ok(adata)
     }
 
     /// Convert AnnDataSet to AnnData object
     pub fn into_adata(self, copy_x: bool) -> Result<AnnData<B>> {
-        if copy_x {
-            self.annotation.set_x_from_iter::<_, ArrayData>(
-                self.anndatas.inner().x.chunked(500).map(|x| x.0),
-            )?;
+        if copy_x && let Some(x) = &self.anndatas.inner()?.x {
+            x.chunked::<ArrayData>(500)?
+                .map_ok(|x| x.0)
+                .process_results(|iter| self.annotation.set_x_from_iter(iter))??;
         }
         for ann in self
             .anndatas
@@ -370,7 +366,7 @@ fn update_anndata_locations<B: Backend>(
     mut relocate: impl FnMut(&str, &Path) -> Result<Option<PathBuf>>,
 ) -> Result<Vec<(String, PathBuf)>> {
     let df: DataFrame = ann
-        .uns()
+        .uns()?
         .get_item("AnnDataSet")?
         .context("key 'AnnDataSet' is not present")?;
     let keys = df.column("keys")?;
@@ -399,7 +395,7 @@ fn update_anndata_locations<B: Backend>(
             keys.clone(),
             Column::new("file_path".into(), file_paths),
         ])?;
-        ann.uns().add("AnnDataSet", data)?;
+        ann.uns()?.add("AnnDataSet", data)?;
     }
     Ok(new_files)
 }
@@ -408,7 +404,8 @@ pub struct StackedAnnData<B: Backend> {
     files: Vec<B::Store>,
     pub(crate) n_obs: usize,
     pub(crate) n_vars: usize,
-    pub(crate) x: StackedArrayElem<B>,
+    /// `None` if the files have no `X`.
+    pub(crate) x: Option<StackedArrayElem<B>>,
     pub(crate) obs: StackedDataFrame<B>,
     pub(crate) obsm: StackedAxisArrays<B>,
 }
@@ -428,7 +425,7 @@ impl<B: Backend> std::fmt::Display for StackedAnnData<B> {
 
 impl<B: Backend> StackedAnnData<B> {
     fn new(files: Vec<B::Store>, n_obs: usize, n_vars: usize) -> Result<Self> {
-        let mut xs = SmallVec::new();
+        let mut xs = Vec::new();
         let mut obs = Vec::new();
         let mut obsm = Vec::new();
         for file in &files {
@@ -446,7 +443,7 @@ impl<B: Backend> StackedAnnData<B> {
             files,
             n_obs,
             n_vars,
-            x: StackedArrayElem::new(xs)?,
+            x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
             obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
         })
@@ -460,8 +457,8 @@ impl<B: Backend> StackedAnnData<B> {
         self.n_vars
     }
 
-    pub fn get_x(&self) -> &StackedArrayElem<B> {
-        &self.x
+    pub fn get_x(&self) -> Option<&StackedArrayElem<B>> {
+        self.x.as_ref()
     }
 
     pub fn get_obs(&self) -> &StackedDataFrame<B> {

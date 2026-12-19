@@ -5,7 +5,7 @@ use crate::data::{
 
 use anndata::backend::{DataType, ScalarType};
 use anndata::data::{ArrayChunk, DataFrameIndex, SelectInfoElem, Shape, Stackable};
-use anndata::{self, ArrayElemOp, ElemCollectionOp, Selectable};
+use anndata::{self, ArrayElemOp, ElemCollectionOp, ElemOp, Selectable};
 use anndata::{AnnDataOp, ArrayData, AxisArraysOp, Backend, Data, HasShape};
 use anyhow::{Result, bail};
 use polars::prelude::DataFrame;
@@ -64,53 +64,49 @@ impl<'py> PyAnnData<'py> {
     ) -> Result<Self> {
         let partial = partial.unwrap_or_default();
         let adata = PyAnnData::new(py)?;
-        adata.set_n_obs(inner.n_obs())?;
-        adata.set_n_vars(inner.n_vars())?;
+        adata.set_n_obs(inner.n_obs()?)?;
+        adata.set_n_vars(inner.n_vars()?)?;
 
         if (partial.is_empty() || partial.contains("X"))
-            && let Some(x) = inner.x().get::<ArrayData>()?
+            && let Some(x) = inner.x()?.read::<ArrayData>()?
         {
             adata.set_x(x)?;
         }
 
         if partial.is_empty() || partial.contains("obs") {
-            adata.set_obs_names(inner.obs_names())?;
+            adata.set_obs_names(inner.obs_names()?)?;
             adata.set_obs(inner.read_obs()?)?;
         }
 
         if partial.is_empty() || partial.contains("var") {
-            adata.set_var_names(inner.var_names())?;
+            adata.set_var_names(inner.var_names()?)?;
             adata.set_var(inner.read_var()?)?;
         }
 
         let wants = |field: &str| partial.is_empty() || partial.contains(field);
         if wants("uns") {
-            copy_uns(inner.uns(), adata.uns())?;
+            copy_uns(inner.uns()?, adata.uns()?)?;
         }
         if wants("obsm") {
-            copy_axis_arrays(inner.obsm(), adata.obsm(), [None, None])?;
+            copy_axis_arrays(inner.obsm()?, adata.obsm()?, [None, None])?;
         }
         if wants("obsp") {
-            copy_axis_arrays(inner.obsp(), adata.obsp(), [None, None])?;
+            copy_axis_arrays(inner.obsp()?, adata.obsp()?, [None, None])?;
         }
         if wants("varm") {
-            copy_axis_arrays(inner.varm(), adata.varm(), [None, None])?;
+            copy_axis_arrays(inner.varm()?, adata.varm()?, [None, None])?;
         }
         if wants("varp") {
-            copy_axis_arrays(inner.varp(), adata.varp(), [None, None])?;
+            copy_axis_arrays(inner.varp()?, adata.varp()?, [None, None])?;
         }
         if wants("layers") {
-            copy_axis_arrays(inner.layers(), adata.layers(), [None, None])?;
+            copy_axis_arrays(inner.layers()?, adata.layers()?, [None, None])?;
         }
 
         Ok(adata)
     }
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "`AnnDataOp` getters can’t fail yet, see #84"
-)]
 impl<'py> AnnDataOp for PyAnnData<'py> {
     type X = ArrayElem<'py>;
     type ElemCollectionRef<'a>
@@ -122,8 +118,8 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
     where
         Self: 'a;
 
-    fn x(&self) -> Self::X {
-        ArrayElem(self.0.getattr("X").unwrap())
+    fn x(&self) -> Result<Self::X> {
+        Ok(ArrayElem(self.0.getattr("X")?))
     }
 
     fn set_x_from_iter<I, D>(&self, iter: I) -> Result<()>
@@ -153,15 +149,15 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         Ok(())
     }
 
-    fn n_obs(&self) -> usize {
-        self.0.getattr("n_obs").unwrap().extract().unwrap()
+    fn n_obs(&self) -> Result<usize> {
+        Ok(self.0.getattr("n_obs")?.extract()?)
     }
-    fn n_vars(&self) -> usize {
-        self.0.getattr("n_vars").unwrap().extract().unwrap()
+    fn n_vars(&self) -> Result<usize> {
+        Ok(self.0.getattr("n_vars")?.extract()?)
     }
 
     fn set_n_obs(&self, n_obs: usize) -> Result<()> {
-        let n = self.n_obs();
+        let n = self.n_obs()?;
         if n == n_obs {
             Ok(())
         } else if n == 0 {
@@ -178,7 +174,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
     }
 
     fn set_n_vars(&self, n_vars: usize) -> Result<()> {
-        let n = self.n_vars();
+        let n = self.n_vars()?;
         if n == n_vars {
             Ok(())
         } else if n == 0 {
@@ -194,21 +190,19 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         }
     }
 
-    fn obs_names(&self) -> DataFrameIndex {
-        self.0
-            .getattr("obs_names")
-            .unwrap()
-            .extract::<Vec<String>>()
-            .unwrap()
-            .into()
+    fn obs_names(&self) -> Result<DataFrameIndex> {
+        Ok(self
+            .0
+            .getattr("obs_names")?
+            .extract::<Vec<String>>()?
+            .into())
     }
-    fn var_names(&self) -> DataFrameIndex {
-        self.0
-            .getattr("var_names")
-            .unwrap()
-            .extract::<Vec<String>>()
-            .unwrap()
-            .into()
+    fn var_names(&self) -> Result<DataFrameIndex> {
+        Ok(self
+            .0
+            .getattr("var_names")?
+            .extract::<Vec<String>>()?
+            .into())
     }
 
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()> {
@@ -310,44 +304,44 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         Ok(())
     }
 
-    fn uns(&self) -> Self::ElemCollectionRef<'_> {
-        ElemCollection(self.getattr("uns").unwrap())
+    fn uns(&self) -> Result<Self::ElemCollectionRef<'_>> {
+        Ok(ElemCollection(self.getattr("uns")?))
     }
-    fn obsm(&self) -> Self::AxisArraysRef<'_> {
-        AxisArrays {
-            arrays: self.getattr("obsm").unwrap(),
+    fn obsm(&self) -> Result<Self::AxisArraysRef<'_>> {
+        Ok(AxisArrays {
+            arrays: self.getattr("obsm")?,
             adata: self,
             axis: 0,
-        }
+        })
     }
-    fn obsp(&self) -> Self::AxisArraysRef<'_> {
-        AxisArrays {
-            arrays: self.getattr("obsp").unwrap(),
+    fn obsp(&self) -> Result<Self::AxisArraysRef<'_>> {
+        Ok(AxisArrays {
+            arrays: self.getattr("obsp")?,
             adata: self,
             axis: 0,
-        }
+        })
     }
-    fn varm(&self) -> Self::AxisArraysRef<'_> {
-        AxisArrays {
-            arrays: self.getattr("varm").unwrap(),
+    fn varm(&self) -> Result<Self::AxisArraysRef<'_>> {
+        Ok(AxisArrays {
+            arrays: self.getattr("varm")?,
             adata: self,
             axis: 1,
-        }
+        })
     }
-    fn varp(&self) -> Self::AxisArraysRef<'_> {
-        AxisArrays {
-            arrays: self.getattr("varp").unwrap(),
+    fn varp(&self) -> Result<Self::AxisArraysRef<'_>> {
+        Ok(AxisArrays {
+            arrays: self.getattr("varp")?,
             adata: self,
             axis: 1,
-        }
+        })
     }
 
-    fn layers(&self) -> Self::AxisArraysRef<'_> {
-        AxisArrays {
-            arrays: self.getattr("layers").unwrap(),
+    fn layers(&self) -> Result<Self::AxisArraysRef<'_>> {
+        Ok(AxisArrays {
+            arrays: self.getattr("layers")?,
             adata: self,
             axis: 2,
-        }
+        })
     }
 
     fn del_uns(&self) -> Result<()> {
@@ -405,14 +399,10 @@ impl<D> PyArrayIterator<D> {
 impl<D> Iterator for PyArrayIterator<D>
 where
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
-    type Item = (D, usize, usize);
+    type Item = Result<(D, usize, usize)>;
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "iterator items can’t carry errors yet, see #84"
-    )]
     fn next(&mut self) -> Option<Self::Item> {
         if self.current_row >= self.total_rows {
             None
@@ -421,8 +411,11 @@ where
             let j = std::cmp::min(self.total_rows, self.current_row + self.chunk_size);
             self.current_row = j;
             let slice = SelectInfoElem::from(i..j);
-            let data = self.array.select_axis(0, slice);
-            Some((data.try_into().unwrap(), i, j))
+            let data = self
+                .array
+                .select_axis(0, slice)
+                .and_then(|x| x.try_into().map_err(Into::into));
+            Some(data.map(|x| (x, i, j)))
         }
     }
 }
@@ -430,7 +423,7 @@ where
 impl<D> ExactSizeIterator for PyArrayIterator<D>
 where
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
     fn len(&self) -> usize {
         let n = self.total_rows / self.chunk_size;
@@ -442,32 +435,56 @@ where
     }
 }
 
-pub struct ElemCollection<'a>(Bound<'a, PyAny>);
+/// Snapshot of the items of a Python mapping.
+fn mapping_items<'py>(mapping: &Bound<'py, PyAny>) -> Result<Vec<(String, Bound<'py, PyAny>)>> {
+    let keys: Vec<String> = mapping
+        .call_method0("keys")?
+        .try_iter()?
+        .map(|k| k?.extract())
+        .collect::<PyResult<_>>()?;
+    keys.into_iter()
+        .map(|k| {
+            let v = mapping.get_item(&k)?;
+            Ok((k, v))
+        })
+        .collect()
+}
 
-impl ElemCollectionOp for ElemCollection<'_> {
-    #[expect(clippy::unwrap_used, reason = "`keys` can’t fail yet, see #84")]
-    fn keys(&self) -> Vec<String> {
-        self.0
-            .call_method0("keys")
-            .unwrap()
-            .try_iter()
-            .unwrap()
-            .map(|x| x.unwrap().extract().unwrap())
-            .collect()
+/// `mapping[key]`, or `None` if there is no such key.
+fn mapping_get<'py>(mapping: &Bound<'py, PyAny>, key: &str) -> Result<Option<Bound<'py, PyAny>>> {
+    match mapping.get_item(key) {
+        Ok(x) => Ok(Some(x)),
+        Err(e) if e.is_instance_of::<PyKeyError>(mapping.py()) => Ok(None),
+        Err(e) => Err(e.into()),
     }
+}
 
-    fn get_item<D>(&self, key: &str) -> Result<Option<D>>
+pub struct Elem<'a>(Bound<'a, PyAny>);
+
+impl ElemOp for Elem<'_> {
+    fn read<D>(&self) -> Result<D>
     where
         D: TryFrom<Data>,
         <D as TryFrom<Data>>::Error: Into<anyhow::Error>,
     {
-        let x = match self.0.call_method1("__getitem__", (key,)) {
-            Ok(x) => x,
-            Err(e) if e.is_instance_of::<PyKeyError>(self.0.py()) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let data: Data = x.extract::<PyData>()?.into();
-        data.try_into().map(Some).map_err(Into::into)
+        let data: Data = self.0.extract::<PyData>()?.into();
+        data.try_into().map_err(Into::into)
+    }
+}
+
+pub struct ElemCollection<'a>(Bound<'a, PyAny>);
+
+impl<'py> ElemCollectionOp for ElemCollection<'py> {
+    type Elem = Elem<'py>;
+
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::Elem)>> {
+        Ok(mapping_items(&self.0)?
+            .into_iter()
+            .map(|(k, v)| (k, Elem(v))))
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
+        Ok(mapping_get(&self.0, key)?.map(Elem))
     }
 
     fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()> {
@@ -497,22 +514,14 @@ pub struct AxisArrays<'a> {
 impl<'py> AxisArraysOp for AxisArrays<'py> {
     type ArrayElem = ArrayElem<'py>;
 
-    #[expect(clippy::unwrap_used, reason = "`keys` can’t fail yet, see #84")]
-    fn keys(&self) -> Vec<String> {
-        self.arrays
-            .call_method0("keys")
-            .unwrap()
-            .try_iter()
-            .unwrap()
-            .map(|x| x.unwrap().extract().unwrap())
-            .collect()
+    fn elems(&self) -> Result<impl Iterator<Item = (String, Self::ArrayElem)>> {
+        Ok(mapping_items(&self.arrays)?
+            .into_iter()
+            .map(|(k, v)| (k, ArrayElem(v))))
     }
 
-    fn get(&self, key: &str) -> Option<Self::ArrayElem> {
-        self.arrays
-            .call_method1("__getitem__", (key,))
-            .ok()
-            .map(ArrayElem)
+    fn get(&self, key: &str) -> Result<Option<Self::ArrayElem>> {
+        Ok(mapping_get(&self.arrays, key)?.map(ArrayElem))
     }
 
     fn add<D: Into<ArrayData>>(&self, key: &str, data: D) -> Result<()> {
@@ -570,7 +579,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         = PyArrayIterator<D>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug;
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     fn is_none(&self) -> bool {
         self.0.is_none()
@@ -627,7 +636,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         Some(shape.into())
     }
 
-    fn get<D>(&self) -> Result<Option<D>>
+    fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -642,8 +651,8 @@ impl ArrayElemOp for ArrayElem<'_> {
         S: AsRef<[SelectInfoElem]>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        if let Some(data) = self.get::<ArrayData>()? {
-            data.select(slice.as_ref())
+        if let Some(data) = self.read::<ArrayData>()? {
+            data.try_select(slice.as_ref())?
                 .try_into()
                 .map_err(Into::into)
                 .map(Some)
@@ -652,16 +661,14 @@ impl ArrayElemOp for ArrayElem<'_> {
         }
     }
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "`ArrayElemOp::iter` can’t fail yet, see #84"
-    )]
-    fn iter<D>(&self, chunk_size: usize) -> Self::ArrayIter<D>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
-        <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let array = self.0.extract::<PyArrayData>().unwrap();
-        PyArrayIterator::new(array, chunk_size).unwrap()
+        self.0
+            .extract::<Option<PyArrayData>>()?
+            .map(|array| Ok(PyArrayIterator::new(array, chunk_size)?))
+            .transpose()
     }
 }

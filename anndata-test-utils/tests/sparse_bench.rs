@@ -34,7 +34,12 @@ fn bench_sparse_full_read_zarr() {
     let adata = AnnData::<Zarr>::open(Zarr::open(&file).unwrap()).unwrap();
     println!("\n=== {rows}x{cols}, nnz={} ===", csr.nnz());
     let avg = time_it("full read CsMatI<f32,i64,u64>", repeats, || {
-        adata.x().get::<CsMatI<f32, i64, u64>>().unwrap().unwrap()
+        adata
+            .x()
+            .unwrap()
+            .read::<CsMatI<f32, i64, u64>>()
+            .unwrap()
+            .unwrap()
     });
     let bytes_per_read = std::mem::size_of_val(csr.data())
         + std::mem::size_of_val(csr.indices())
@@ -91,16 +96,23 @@ fn bench_real<B: Backend>(path_var: &str, default_path: &str) {
     println!(
         "\n=== {path} ({}): dtype={:?}, shape={:?} ===",
         B::NAME,
-        adata.x().dtype(),
-        adata.x().shape()
+        adata.x().unwrap().dtype(),
+        adata.x().unwrap().shape()
     );
     time_it("ArrayData", repeats, || {
-        adata.x().get::<ArrayData>().unwrap().unwrap().shape()
+        adata
+            .x()
+            .unwrap()
+            .read::<ArrayData>()
+            .unwrap()
+            .unwrap()
+            .shape()
     });
     time_it("CsMatI<i64,i32,u64>", repeats, || {
         adata
             .x()
-            .get::<CsMatI<i64, i32, u64>>()
+            .unwrap()
+            .read::<CsMatI<i64, i32, u64>>()
             .unwrap()
             .unwrap()
             .nnz()

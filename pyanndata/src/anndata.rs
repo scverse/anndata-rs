@@ -46,13 +46,13 @@ pub(crate) fn parse_partial(
 /// Select by names from `index` if `ix` is an iterable of strings, else by position, slice or mask.
 pub(crate) fn select_by_names(
     ix: &Bound<'_, PyAny>,
-    index: impl FnOnce() -> DataFrameIndex,
+    index: impl FnOnce() -> Result<DataFrameIndex>,
     n: usize,
 ) -> PyResult<SelectInfoElem> {
     let Ok(names) = extract_strings(ix) else {
         return to_select_elem(ix, n);
     };
-    let index = index();
+    let index = index()?;
     names
         .iter()
         .map(|name| {
@@ -66,10 +66,9 @@ pub(crate) fn select_by_names(
 
 /// Copy all items of an element collection.
 pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -> Result<()> {
-    for key in src.keys() {
-        if let Some(data) = src.get_item::<Data>(&key)? {
-            dst.add(&key, data)?;
-        }
+    for item in src.iter_item::<Data>()? {
+        let (key, data) = item?;
+        dst.add(&key, data)?;
     }
     Ok(())
 }
@@ -80,11 +79,11 @@ pub(crate) fn copy_axis_arrays(
     dst: impl AxisArraysOp,
     select: [Option<&SelectInfoElem>; 2],
 ) -> Result<()> {
-    for key in src.keys() {
+    for (key, elem) in src.elems()? {
         let data = if select.iter().all(Option::is_none) {
-            src.get_item::<ArrayData>(&key)?
+            elem.read::<ArrayData>()?
         } else {
-            let Some(shape) = src.get(&key).and_then(|elem| elem.shape()) else {
+            let Some(shape) = elem.shape() else {
                 continue;
             };
             let mut full = vec![SelectInfoElem::full(); shape.ndim()];
@@ -93,7 +92,7 @@ pub(crate) fn copy_axis_arrays(
                     *axis = s.clone();
                 }
             }
-            src.get_item_slice::<ArrayData, _>(&key, full)?
+            elem.slice::<ArrayData, _>(full)?
         };
         if let Some(data) = data {
             dst.add(&key, data)?;
@@ -220,7 +219,10 @@ pub fn concat<'py>(
                         .into_iter()
                         .map(|x| x.extract::<AnnData>(py).map_err(PyErr::from))
                         .collect::<PyResult<Vec<_>>>()?;
-                    let adatas: Vec<_> = adatas.iter().map(|x| x.inner_ref::<H5>()).collect();
+                    let adatas = adatas
+                        .iter()
+                        .map(|x| x.inner_ref::<H5>())
+                        .collect::<Result<Vec<_>>>()?;
                     let adatas: Vec<_> = adatas.iter().map(|x| x.deref()).collect();
                     match &out {
                         T::H5(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,

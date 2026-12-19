@@ -24,9 +24,10 @@ pub fn test_basic<B: Backend>() {
     with_tmp_dir(|dir| {
         let ann1 = AnnData::<B>::new(dir.join("test1")).unwrap();
         let csc = rand_csc::<i32>(10, 5, 3, 1, 100);
-        ann1.obsm().add("csc", &csc).unwrap();
+        ann1.obsm().unwrap().add("csc", &csc).unwrap();
         assert!(
             ann1.obsm()
+                .unwrap()
                 .get_item::<CsMatI<i32, i64, u64>>("csc")
                 .unwrap()
                 .unwrap()
@@ -61,7 +62,7 @@ pub fn test_save<B: Backend>() {
             prop_assert!(anndata_eq(&adata, &adata_in).unwrap());
             adata_in.close().unwrap();
 
-            let index = adata.obs_names().select(&slice_obs);
+            let index = adata.obs_names().unwrap().select(&slice_obs).unwrap();
             assert_eq!(index.len(), index.into_vec().len());
 
             let select = [slice_obs, slice_var];
@@ -86,12 +87,13 @@ where
 
     // Adding matrices with wrong shapes should fail
     let arr2 = Array2::<i32>::zeros((10, 20));
-    assert!(adata.obsm().add("test", &arr2).is_err());
+    assert!(adata.obsm().unwrap().add("test", &arr2).is_err());
 
     // Data type casting
     let _: Array2<f64> = adata
         .x()
-        .get::<ArrayData>()
+        .unwrap()
+        .read::<ArrayData>()
         .unwrap()
         .unwrap()
         .try_convert()
@@ -114,10 +116,10 @@ where
     adata.set_x(CsrNonCanonical::from(&coo)).unwrap();
 
     // Attempting to get as CsMatI should fail because it's non-canonical on disk (duplicates)
-    assert!(adata.x().get::<CsMatI<i32, i64, u64>>().is_err());
+    assert!(adata.x().unwrap().read::<CsMatI<i32, i64, u64>>().is_err());
 
     // Getting as ArrayData should succeed and return CsrNonCanonical variant
-    let data = adata.x().get::<ArrayData>().unwrap().unwrap();
+    let data = adata.x().unwrap().read::<ArrayData>().unwrap().unwrap();
     assert!(matches!(data, ArrayData::CsrNonCanonical(_)));
 
     // Convert to CsrNonCanonical specifically
@@ -132,6 +134,7 @@ where
     // (i32, not the i64 index dtype)
     let sliced: CsrNonCanonical<i32> = adata
         .x()
+        .unwrap()
         .slice::<ArrayData, _>(&[SelectInfoElem::from(0..2)])
         .unwrap()
         .unwrap()
@@ -143,6 +146,7 @@ where
     let step = SelectInfoElem::Slice(ndarray::Slice::new(0, Some(4), 2));
     let stepped: CsrNonCanonical<i32> = adata
         .x()
+        .unwrap()
         .slice::<ArrayData, _>(&[step])
         .unwrap()
         .unwrap()
@@ -155,12 +159,13 @@ where
     // (which chunked reads produce)
     adata
         .obsm()
+        .unwrap()
         .add_iter(
             "nc",
             std::iter::once(ArrayData::from(non_canonical.clone())),
         )
         .unwrap();
-    let read: CsrNonCanonical<i32> = adata.obsm().get_item("nc").unwrap().unwrap();
+    let read: CsrNonCanonical<i32> = adata.obsm().unwrap().get_item("nc").unwrap().unwrap();
     assert_eq!(read, non_canonical);
 }
 
@@ -172,14 +177,15 @@ pub fn test_mixed_layers<B: Backend>() {
         let dense = Array2::<f32>::from_elem((50, 20), 1.0);
 
         adata.set_x(&csr).unwrap();
-        adata.layers().add("csc_layer", &csc).unwrap();
-        adata.layers().add("dense_layer", &dense).unwrap();
+        adata.layers().unwrap().add("csc_layer", &csc).unwrap();
+        adata.layers().unwrap().add("dense_layer", &dense).unwrap();
 
         // Verify layouts are preserved
         assert!(
             adata
                 .x()
-                .get::<CsMatI<f64, i64, u64>>()
+                .unwrap()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .is_csr()
@@ -187,6 +193,7 @@ pub fn test_mixed_layers<B: Backend>() {
         assert!(
             adata
                 .layers()
+                .unwrap()
                 .get_item::<CsMatI<i32, i64, u64>>("csc_layer")
                 .unwrap()
                 .unwrap()
@@ -195,6 +202,7 @@ pub fn test_mixed_layers<B: Backend>() {
         assert_eq!(
             adata
                 .layers()
+                .unwrap()
                 .get_item::<Array2<f32>>("dense_layer")
                 .unwrap()
                 .unwrap(),
@@ -205,11 +213,12 @@ pub fn test_mixed_layers<B: Backend>() {
         let select = [SelectInfoElem::from(0..10), SelectInfoElem::full()];
         adata.subset(&select).unwrap();
 
-        assert_eq!(adata.n_obs(), 10);
+        assert_eq!(adata.n_obs().unwrap(), 10);
         assert!(
             adata
                 .x()
-                .get::<CsMatI<f64, i64, u64>>()
+                .unwrap()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .is_csr()
@@ -217,7 +226,8 @@ pub fn test_mixed_layers<B: Backend>() {
         assert_eq!(
             adata
                 .x()
-                .get::<CsMatI<f64, i64, u64>>()
+                .unwrap()
+                .read::<CsMatI<f64, i64, u64>>()
                 .unwrap()
                 .unwrap()
                 .rows(),
@@ -226,6 +236,7 @@ pub fn test_mixed_layers<B: Backend>() {
         assert!(
             adata
                 .layers()
+                .unwrap()
                 .get_item::<CsMatI<i32, i64, u64>>("csc_layer")
                 .unwrap()
                 .unwrap()
@@ -234,6 +245,7 @@ pub fn test_mixed_layers<B: Backend>() {
         assert_eq!(
             adata
                 .layers()
+                .unwrap()
                 .get_item::<CsMatI<i32, i64, u64>>("csc_layer")
                 .unwrap()
                 .unwrap()
@@ -243,6 +255,7 @@ pub fn test_mixed_layers<B: Backend>() {
         assert_eq!(
             adata
                 .layers()
+                .unwrap()
                 .get_item::<Array2<f32>>("dense_layer")
                 .unwrap()
                 .unwrap()
@@ -260,20 +273,21 @@ pub fn test_pairwise<B: Backend>() {
 
         // Create square sparse matrix for obsp (100x100)
         let obsp_data = rand_csr::<f64>(100, 100, 50, 0.0, 1.0);
-        adata.obsp().add("distances", &obsp_data).unwrap();
+        adata.obsp().unwrap().add("distances", &obsp_data).unwrap();
 
         // Attempting to add non-square matrix to obsp should fail
         let bad_data = rand_csr::<f64>(100, 50, 10, 0.0, 1.0);
-        assert!(adata.obsp().add("bad", &bad_data).is_err());
+        assert!(adata.obsp().unwrap().add("bad", &bad_data).is_err());
 
         // Subset adata (rows 10..20)
         let select = [SelectInfoElem::from(10..20), SelectInfoElem::full()];
         adata.subset(&select).unwrap();
 
-        assert_eq!(adata.n_obs(), 10);
+        assert_eq!(adata.n_obs().unwrap(), 10);
         // Pairwise matrix should now be 10x10 (subsetted on both axes)
         let sliced_obsp = adata
             .obsp()
+            .unwrap()
             .get_item::<CsMatI<f64, i64, u64>>("distances")
             .unwrap()
             .unwrap();
@@ -289,8 +303,8 @@ pub fn test_sparse_edge_cases<B: Backend>() {
         // Case 1: Empty matrix (0x0)
         let empty = rand_csr::<f64>(0, 0, 0, 0.0, 1.0);
         adata.set_x(&empty).unwrap();
-        assert_eq!(adata.n_obs(), 0);
-        assert_eq!(adata.n_vars(), 0);
+        assert_eq!(adata.n_obs().unwrap(), 0);
+        assert_eq!(adata.n_vars().unwrap(), 0);
 
         // Case 2: Sparse matrix with an entirely empty row in the middle
         let adata2 = AnnData::<B>::new(dir.join("empty_row")).unwrap();
@@ -312,7 +326,12 @@ pub fn test_sparse_edge_cases<B: Backend>() {
         adata2.set_x(&sparse).unwrap();
         set_default_write_config(config);
 
-        let read_back = adata2.x().get::<CsMatI<f64, u64, u64>>().unwrap().unwrap();
+        let read_back = adata2
+            .x()
+            .unwrap()
+            .read::<CsMatI<f64, u64, u64>>()
+            .unwrap()
+            .unwrap();
         assert_eq!(read_back, sparse);
         adata2.close().unwrap();
         // u64 indices that fit are written as i32, which scipy supports
@@ -328,9 +347,10 @@ pub fn test_sparse_edge_cases<B: Backend>() {
         // Case 3: NNZ = 0 but shape is non-zero
         let adata3 = AnnData::<B>::new(dir.join("all_zeros")).unwrap();
         let all_zeros = CsMatI::<f64, i64, u64>::new((10, 10), vec![0; 11], vec![], vec![]);
-        adata3.obsm().add("zeros", &all_zeros).unwrap();
+        adata3.obsm().unwrap().add("zeros", &all_zeros).unwrap();
         let read_zeros = adata3
             .obsm()
+            .unwrap()
             .get_item::<CsMatI<f64, i64, u64>>("zeros")
             .unwrap()
             .unwrap();
@@ -446,8 +466,13 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
             let path = dir.join(name);
             write_sparse_x::<B>(&path, fixture);
 
-            let result = AnnData::<B>::open(B::open(&path).unwrap())
-                .and_then(|adata| adata.x().get::<CsMatI<i64, i32, u64>>().map(|_| ()));
+            let result = AnnData::<B>::open(B::open(&path).unwrap()).and_then(|adata| {
+                adata
+                    .x()
+                    .unwrap()
+                    .read::<CsMatI<i64, i32, u64>>()
+                    .map(|_| ())
+            });
             assert!(
                 result.is_err(),
                 "corrupt sparse fixture should fail: {name}"
@@ -455,7 +480,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
 
             // `ArrayData` falls back to non-canonical CSR, which may only have unsorted indices
             let result = AnnData::<B>::open(B::open(&path).unwrap())
-                .and_then(|adata| adata.x().get::<ArrayData>().map(|_| ()));
+                .and_then(|adata| adata.x().unwrap().read::<ArrayData>().map(|_| ()));
             assert_eq!(
                 result.is_ok(),
                 name == "csr_unsorted_indices",
@@ -469,6 +494,7 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
         let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
         let sliced = adata
             .x()
+            .unwrap()
             .slice::<CsMatI<i64, i32, u64>, _>(&[SelectInfoElem::from(1..2)])
             .unwrap()
             .unwrap();
@@ -488,7 +514,8 @@ pub fn test_corrupt_sparse_full_read<B: Backend>() {
         let adata = AnnData::<B>::open(B::open(&path).unwrap()).unwrap();
         let read: CsMatI<i64, i16, u64> = adata
             .x()
-            .get::<ArrayData>()
+            .unwrap()
+            .read::<ArrayData>()
             .unwrap()
             .unwrap()
             .try_into()
@@ -520,6 +547,7 @@ pub fn test_sparse_extraction_select<B: Backend>() {
         ];
         let sliced = adata
             .x()
+            .unwrap()
             .slice::<CsMatI<i32, i64, u64>, _>(&select)
             .unwrap()
             .unwrap();
@@ -535,6 +563,7 @@ pub fn test_sparse_extraction_select<B: Backend>() {
         ];
         let sliced = adata
             .x()
+            .unwrap()
             .slice::<CsMatI<i32, i64, u64>, _>(&select)
             .unwrap()
             .unwrap();
@@ -566,13 +595,19 @@ pub fn test_parallel_reading_stress<B: Backend>() {
             AnnDataSet::<B>::new(adatas, dir.join("dataset_stress"), "sample", false).unwrap();
 
         // Standard sequential read
-        let x_seq = dataset.x().get::<CsMatI<f64, i64, u64>>().unwrap().unwrap();
+        let x_seq = dataset
+            .x()
+            .unwrap()
+            .read::<CsMatI<f64, i64, u64>>()
+            .unwrap()
+            .unwrap();
 
         // StackedArrayElem::select uses Rayon internally for parallel reading
         // We select the entire range to compare with full read
         let select = [SelectInfoElem::full(), SelectInfoElem::full()];
         let x_par = dataset
             .x()
+            .unwrap()
             .slice::<CsMatI<f64, i64, u64>, _>(&select)
             .unwrap()
             .unwrap();
@@ -603,7 +638,7 @@ where
     proptest!(ProptestConfig::with_cases(256), |(x in arrays)| {
         let adata = adata_gen();
         adata.set_x(&x).unwrap();
-        prop_assert_eq!(adata.x().get::<ArrayData>().unwrap().unwrap(), x);
+        prop_assert_eq!(adata.x().unwrap().read::<ArrayData>().unwrap().unwrap(), x);
     });
 }
 
@@ -618,13 +653,13 @@ where
         let adata = adata_gen();
         adata.set_x(&x).unwrap();
         prop_assert_eq!(
-            adata.x().slice::<ArrayData, _>(&select).unwrap().unwrap(),
+            adata.x().unwrap().slice::<ArrayData, _>(&select).unwrap().unwrap(),
             array_select(&x, select.as_slice())
         );
 
-        adata.obsm().add("test", &x).unwrap();
+        adata.obsm().unwrap().add("test", &x).unwrap();
         prop_assert_eq!(
-            adata.obsm().get_item_slice::<ArrayData, _>("test", &select).unwrap().unwrap(),
+            adata.obsm().unwrap().get_item_slice::<ArrayData, _>("test", &select).unwrap().unwrap(),
             array_select(&x, select.as_slice())
         );
 
@@ -632,7 +667,7 @@ where
         let mut padded = select.clone();
         padded[1..].fill(SelectInfoElem::full());
         prop_assert_eq!(
-            adata.obsm().get_item_slice::<ArrayData, _>("test", &select[..1]).unwrap().unwrap(),
+            adata.obsm().unwrap().get_item_slice::<ArrayData, _>("test", &select[..1]).unwrap().unwrap(),
             array_select(&x, padded.as_slice())
         );
     });
@@ -656,11 +691,11 @@ where
         if let ArrayData::CscMatrix(_) = x {
         } else {
             let adata = adata_gen();
-            adata.obsm().add_iter("test", array_chunks(&x, 7)).unwrap();
-            prop_assert_eq!(as_i32(adata.obsm().get_item::<ArrayData>("test").unwrap().unwrap()), x.clone());
+            adata.obsm().unwrap().add_iter("test", array_chunks(&x, 7)).unwrap();
+            prop_assert_eq!(as_i32(adata.obsm().unwrap().get_item::<ArrayData>("test").unwrap().unwrap()), x.clone());
 
-            adata.obsm().add_iter("test2", adata.obsm().get_item_iter::<ArrayData>("test", 7).unwrap().map(|x| x.0)).unwrap();
-            prop_assert_eq!(as_i32(adata.obsm().get_item::<ArrayData>("test2").unwrap().unwrap()), x);
+            adata.obsm().unwrap().add_iter("test2", adata.obsm().unwrap().get_item_iter::<ArrayData>("test", 7).unwrap().unwrap().map(|x| x.unwrap().0)).unwrap();
+            prop_assert_eq!(as_i32(adata.obsm().unwrap().get_item::<ArrayData>("test2").unwrap().unwrap()), x);
         }
     });
 }
@@ -674,6 +709,7 @@ pub fn test_dataframe_index<B: Backend>() {
         DataFrameElem::<B>::try_from(container)
             .unwrap()
             .inner()
+            .unwrap()
             .index
             .clone()
     }
@@ -686,14 +722,14 @@ pub fn test_dataframe_index<B: Backend>() {
         let path = dir.join("before");
         let adata = AnnData::<B>::new(&path).unwrap();
         adata.set_obs_names(names.clone()).unwrap();
-        adata.obsm().add("df", df.clone()).unwrap();
+        adata.obsm().unwrap().add("df", df.clone()).unwrap();
         adata.close().unwrap();
         assert_eq!(index_on_disk::<B>(&path, "df"), names);
 
         // Names set after the dataframe is written
         let path = dir.join("after");
         let adata = AnnData::<B>::new(&path).unwrap();
-        adata.obsm().add("df", df.clone()).unwrap();
+        adata.obsm().unwrap().add("df", df.clone()).unwrap();
         adata.set_obs_names(names.clone()).unwrap();
         adata.close().unwrap();
         assert_eq!(index_on_disk::<B>(&path, "df"), names);
@@ -702,7 +738,7 @@ pub fn test_dataframe_index<B: Backend>() {
         let path = dir.join("subset");
         let adata = AnnData::<B>::new(&path).unwrap();
         adata.set_obs_names(names.clone()).unwrap();
-        adata.obsm().add("df", df).unwrap();
+        adata.obsm().unwrap().add("df", df).unwrap();
         adata
             .subset([SelectInfoElem::from(vec![0, 2]), SelectInfoElem::full()])
             .unwrap();
@@ -752,18 +788,18 @@ pub fn test_take_x<B: Backend>() {
         adata.set_x(&x).unwrap();
 
         // Ensure data is cached first
-        adata.x().enable_cache();
-        let _ = adata.x().get::<ArrayData>().unwrap();
-        assert!(adata.x().is_cached());
+        adata.x().unwrap().enable_cache();
+        let _ = adata.x().unwrap().read::<ArrayData>().unwrap();
+        assert!(adata.x().unwrap().is_cached());
 
         let taken_x: ArrayData = adata.take_x().unwrap().unwrap();
         assert_eq!(taken_x, x);
 
         // Internal cache should now be empty
-        assert!(!adata.x().is_cached());
+        assert!(!adata.x().unwrap().is_cached());
 
         // Data should still be accessible on disk (reading it again works)
-        let read_again = adata.x().get::<ArrayData>().unwrap().unwrap();
+        let read_again = adata.x().unwrap().read::<ArrayData>().unwrap().unwrap();
         assert_eq!(read_again, x);
     });
 }
@@ -775,17 +811,23 @@ pub fn test_obsm_drain<B: Backend>() {
         let x: ArrayData = Array::random((10, 50), Uniform::new(0, 100).unwrap()).into();
         let y: ArrayData = Array::random((10, 20), Uniform::new(0, 100).unwrap()).into();
 
-        adata.obsm().add("x", &x).unwrap();
-        adata.obsm().add("y", &y).unwrap();
+        adata.obsm().unwrap().add("x", &x).unwrap();
+        adata.obsm().unwrap().add("y", &y).unwrap();
 
-        let drained: HashMap<String, ArrayData> = adata.obsm().drain().collect();
+        let drained: HashMap<String, ArrayData> = adata
+            .obsm()
+            .unwrap()
+            .drain()
+            .unwrap()
+            .collect::<anyhow::Result<_>>()
+            .unwrap();
 
         assert_eq!(drained.len(), 2);
         assert_eq!(drained.get("x").unwrap(), &x);
         assert_eq!(drained.get("y").unwrap(), &y);
 
         // obsm should now be empty in the original object
-        assert!(adata.obsm().keys().is_empty());
+        assert!(adata.obsm().unwrap().keys().unwrap().is_empty());
     });
 }
 
@@ -813,7 +855,7 @@ pub fn test_backend_interop<B1: Backend, B2: Backend>() {
             .unwrap();
 
         let obsm_data: ArrayData = Array::random((50, 5), Uniform::new(0, 100).unwrap()).into();
-        adata1.obsm().add("pca", &obsm_data).unwrap();
+        adata1.obsm().unwrap().add("pca", &obsm_data).unwrap();
 
         // 2. Write it to Backend 2
         adata1.write::<B2, _>(&file2, None, None).unwrap();
@@ -822,14 +864,19 @@ pub fn test_backend_interop<B1: Backend, B2: Backend>() {
         // 3. Open Backend 2 and verify
         let adata2 = AnnData::<B2>::open(B2::open(&file2).unwrap()).unwrap();
 
-        let x2 = adata2.x().get::<ArrayData>().unwrap().unwrap();
+        let x2 = adata2.x().unwrap().read::<ArrayData>().unwrap().unwrap();
         assert_eq!(x, x2);
 
-        let obsm2 = adata2.obsm().get_item::<ArrayData>("pca").unwrap().unwrap();
+        let obsm2 = adata2
+            .obsm()
+            .unwrap()
+            .get_item::<ArrayData>("pca")
+            .unwrap()
+            .unwrap();
         assert_eq!(obsm_data, obsm2);
 
-        assert_eq!(adata2.n_obs(), 50);
-        assert_eq!(adata2.n_vars(), 100);
+        assert_eq!(adata2.n_obs().unwrap(), 50);
+        assert_eq!(adata2.n_vars().unwrap(), 100);
     });
 }
 
@@ -851,6 +898,7 @@ pub fn test_uns_nesting<B: Backend>() {
         // Save to uns
         adata
             .uns()
+            .unwrap()
             .add("config", Data::Mapping(middle_map.into()))
             .unwrap();
 
@@ -860,6 +908,7 @@ pub fn test_uns_nesting<B: Backend>() {
 
         let read_back = adata_read
             .uns()
+            .unwrap()
             .get_item::<Data>("config")
             .unwrap()
             .unwrap();

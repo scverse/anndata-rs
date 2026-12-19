@@ -272,7 +272,7 @@ impl DatasetOp<H5> for H5Dataset {
         // HDF5 hyperslabs can't step backwards, and a point selection needs one coordinate
         // per selected element. So read indexed axes from their lowest to their highest
         // index and pick in memory, and read negative steps forwards and invert the axis.
-        let bounds = SelectInfoBounds::new(&selection, &self.shape());
+        let bounds = SelectInfoBounds::new(&selection, &self.shape())?;
         if bounds.iter().any(|x| match x {
             SelectInfoElemBounds::Index(_) => true,
             SelectInfoElemBounds::Slice(s) => s.step < 0,
@@ -663,7 +663,7 @@ where
     if selection.as_ref().iter().all(|x| x.as_ref().is_full()) {
         return Ok((Selection::All, shape));
     }
-    let bounded_selection = SelectInfoBounds::new(&selection, &shape);
+    let bounded_selection = SelectInfoBounds::new(&selection, &shape)?;
     let out_shape = bounded_selection.out_shape();
     let selection = if let Some(idx) = bounded_selection.try_into_indices() {
         Selection::from(idx)

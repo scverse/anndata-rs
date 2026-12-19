@@ -4,11 +4,11 @@ use crate::{
     data::*,
 };
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use indexmap::set::IndexSet;
 use itertools::Itertools;
 use num::integer::div_rem;
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use polars::{
     frame::DataFrame,
     prelude::{Column, IntoColumn, IntoLazy, UnionArgs, concat},
@@ -16,6 +16,7 @@ use polars::{
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use smallvec::SmallVec;
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
     sync::Arc,
 };
@@ -36,10 +37,9 @@ where
     T: std::fmt::Display,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_none() {
-            write!(f, "Empty or closed slot")
-        } else {
-            write!(f, "{}", self.inner().deref())
+        match self.lock().as_ref() {
+            None => write!(f, "Empty or closed slot"),
+            Some(x) => write!(f, "{x}"),
         }
     }
 }
@@ -64,9 +64,10 @@ impl<T> Slot<T> {
         self.0.lock()
     }
 
-    /// Get a locked reference to the inner data.
-    pub fn inner(&self) -> Inner<'_, T> {
-        Inner(self.0.lock())
+    /// Get a locked reference to the inner data. Fails if the slot is empty.
+    pub fn inner(&self) -> Result<Inner<'_, T>> {
+        MutexGuard::try_map(self.0.lock(), Option::as_mut)
+            .map_err(|_| anyhow!("accessing an empty slot"))
     }
 
     /// Insert data to the slot, and return the old data.
@@ -92,28 +93,8 @@ impl<T> Slot<T> {
     }
 }
 
-/// Locked inner data of a slot.
-pub struct Inner<'a, T>(pub MutexGuard<'a, Option<T>>);
-
-impl<T> Deref for Inner<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        match &self.0.deref() {
-            Some(x) => x,
-            None => panic!("accessing an empty slot"),
-        }
-    }
-}
-
-impl<T> DerefMut for Inner<'_, T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self.0.deref_mut() {
-            None => panic!("accessing an empty slot"),
-            Some(x) => x,
-        }
-    }
-}
+/// Locked inner data of a non-empty slot.
+pub type Inner<'a, T> = MappedMutexGuard<'a, T>;
 
 #[derive(Debug)]
 pub struct InnerDataFrameElem<B: Backend> {
@@ -208,14 +189,14 @@ impl<B: Backend> InnerDataFrameElem<B> {
     where
         S: AsRef<SelectInfoElem>,
     {
-        Ok(Selectable::select(self.data()?, selection))
+        Selectable::try_select(self.data()?, selection)
     }
 
     pub fn select_axis<S>(&mut self, axis: usize, selection: S) -> Result<DataFrame>
     where
         S: AsRef<SelectInfoElem>,
     {
-        Ok(Selectable::select_axis(self.data()?, axis, selection))
+        Selectable::select_axis(self.data()?, axis, selection)
     }
 
     pub fn save(&mut self, data: DataFrame) -> Result<()> {
@@ -246,7 +227,9 @@ impl<B: Backend> InnerDataFrameElem<B> {
         // first dimension shape from the index stored in the container,
         // so we need to select the dataframe before we change the index so the selection is valid.
         let df = self.select(selection)?;
-        self.index = self.index.select(selection[0].as_ref());
+        if let Some(rows) = selection.first() {
+            self.index = self.index.select(rows.as_ref())?;
+        }
         self.index.overwrite(&mut self.container)?;
         self.save(df)
     }
@@ -484,7 +467,7 @@ impl<B: Backend> InnerArrayElem<B> {
             self.data()
         } else {
             match self.element.as_ref() {
-                Some(data) => Ok(data.select(selection)),
+                Some(data) => data.try_select(selection),
                 None => ArrayData::read_select(&self.container, selection),
             }
         }
@@ -506,7 +489,7 @@ impl<B: Backend> InnerArrayElem<B> {
         S: AsRef<SelectInfoElem>,
     {
         let data = match self.element.as_ref() {
-            Some(data) => data.select(selection),
+            Some(data) => data.try_select(selection)?,
             None => ArrayData::read_select(&self.container, selection)?,
         };
 
@@ -559,7 +542,7 @@ impl<B: Backend> ArrayElem<B> {
         Ok(())
     }
 
-    pub fn chunked<D>(&self, chunk_size: usize) -> ChunkedArrayElem<B, D>
+    pub fn chunked<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
     {
@@ -604,7 +587,7 @@ impl<B: Backend> StackedDataFrame<B> {
     }
 
     pub fn height(&self) -> usize {
-        self.elems.iter().map(|x| x.inner().height()).sum()
+        self.index.len()
     }
 
     pub fn new(elems: Vec<DataFrameElem<B>>) -> Result<Self> {
@@ -621,7 +604,9 @@ impl<B: Backend> StackedDataFrame<B> {
         } else if elems.iter().all(|x| !x.is_none()) {
             let column_names = elems
                 .iter()
-                .map(|x| x.inner().get_column_names().clone())
+                .map(|x| x.inner().map(|x| x.get_column_names().clone()))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
                 .reduce(|shared_keys, next_keys| {
                     shared_keys
                         .intersection(&next_keys)
@@ -647,7 +632,7 @@ impl<B: Backend> StackedDataFrame<B> {
         let columns = self.column_names.iter().map(String::as_str);
         self.elems
             .iter()
-            .map(|elem| anyhow::Ok(elem.inner().data()?.select(columns.clone())?))
+            .map(|elem| anyhow::Ok(elem.inner()?.data()?.select(columns.clone())?))
             .process_results(|dfs| <DataFrame as Stackable>::vstack(dfs))?
     }
 
@@ -687,7 +672,7 @@ impl<B: Backend> StackedDataFrame<B> {
                     selection.as_ref().len() - 1,
                 ))
                 .collect();
-            Ok(Selectable::select(&df, select.as_slice()))
+            Selectable::try_select(&df, select.as_slice())
         } else {
             Ok(df)
         }
@@ -703,168 +688,148 @@ impl<B: Backend> StackedDataFrame<B> {
     }
 }
 
+/// Vertically stacked array elements: never empty, and none of the slots are empty.
 pub struct InnerStackedArrayElem<B: Backend> {
-    pub(crate) shape: Option<Shape>,
+    dtype: DataType,
+    pub(crate) shape: Shape,
     pub(crate) elems: SmallVec<[ArrayElem<B>; 96]>,
     index: VecVecIndex,
 }
 
 impl<B: Backend> std::fmt::Display for InnerStackedArrayElem<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match (&self.shape, self.elems.first()) {
-            (Some(shape), Some(first)) => write!(
-                f,
-                "{} stacked elements ({}) with {}",
-                shape,
-                self.elems.len(),
-                first.inner().dtype(),
-            ),
-            _ => write!(f, "empty stacked elements"),
-        }
+        write!(
+            f,
+            "{} stacked elements ({}) with {}",
+            self.shape,
+            self.elems.len(),
+            self.dtype,
+        )
     }
 }
 
+/// Per-element selections of the first axis, the mapping to restore their order,
+/// and the selection of the other axes.
+type SplitSelection<'a, S> = (HashMap<usize, SelectInfoElem>, Option<Vec<usize>>, &'a [S]);
+
 impl<B: Backend> InnerStackedArrayElem<B> {
-    pub fn is_none(&self) -> bool {
-        self.elems.is_empty() || self.elems.iter().all(|x| x.is_none())
+    pub fn dtype(&self) -> DataType {
+        self.dtype
     }
 
-    pub fn shape(&self) -> &Option<Shape> {
+    pub fn shape(&self) -> &Shape {
         &self.shape
     }
 
-    pub fn data<D>(&self) -> Result<Option<D>>
+    pub fn data<D>(&self) -> Result<D>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let data = if self.is_none() {
-            None
-        } else {
-            let array = self
-                .elems
-                .iter()
-                .flat_map(|x| x.lock().as_mut().map(|i| i.data()))
-                .process_results(|x| Stackable::vstack(x))??;
-            Some(array.try_into().map_err(Into::into)?)
-        };
-        Ok(data)
+        self.elems
+            .iter()
+            .map(|x| x.inner()?.data())
+            .process_results(|x| Stackable::vstack(x))??
+            .try_into()
+            .map_err(Into::into)
     }
 
-    pub fn par_data<D>(&self) -> Result<Option<D>>
+    pub fn par_data<D>(&self) -> Result<D>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let data = if self.is_none() {
-            None
-        } else {
-            let array = self
-                .elems
-                .par_iter()
-                .flat_map(|x| x.lock().as_mut().map(|i| i.data()))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .process_results(|x| Stackable::vstack(x))??;
-            Some(array.try_into().map_err(Into::into)?)
-        };
-        Ok(data)
+        let arrays: Vec<_> = self
+            .elems
+            .par_iter()
+            .map(|x| x.inner()?.data())
+            .collect::<Result<_>>()?;
+        Stackable::vstack(arrays.into_iter())?
+            .try_into()
+            .map_err(Into::into)
     }
 
-    pub fn select_axis<D, S>(&self, axis: usize, selection: S) -> Result<Option<D>>
+    pub fn select_axis<D, S>(&self, axis: usize, selection: S) -> Result<D>
     where
         D: TryFrom<ArrayData>,
         S: AsRef<SelectInfoElem>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let Some(shape) = &self.shape else {
-            return Ok(None);
-        };
         let full = SelectInfoElem::full();
-        let slice = selection.as_ref().set_axis(axis, shape.ndim(), &full);
+        let slice = selection.as_ref().set_axis(axis, self.shape.ndim(), &full);
         self.select(slice.as_slice())
     }
 
-    pub fn select<D, S>(&self, selection: &[S]) -> Result<Option<D>>
+    /// Split `selection` into the selection of the first axis and that of the others,
+    /// after checking it against the shape.
+    fn split_selection<'a, S: AsRef<SelectInfoElem>>(
+        &self,
+        selection: &'a [S],
+    ) -> Result<SplitSelection<'a, S>> {
+        SelectInfoBounds::new(&selection, &self.shape)?;
+        let full = SelectInfoElem::full();
+        let first = selection.first().map_or(&full, AsRef::as_ref);
+        let (indices, mapping) = self.index.split_select(first);
+        Ok((indices, mapping, selection.get(1..).unwrap_or_default()))
+    }
+
+    /// Undo the reordering done by [`VecVecIndex::split_select`].
+    fn restore_order<D>(array: ArrayData, mapping: Option<Vec<usize>>) -> Result<D>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        let array = match mapping {
+            Some(m) => array.select_axis(0, SelectInfoElem::from(reverse_mapping(m)))?,
+            None => array,
+        };
+        array.try_into().map_err(Into::into)
+    }
+
+    pub fn select<D, S>(&self, selection: &[S]) -> Result<D>
     where
         D: TryFrom<ArrayData>,
         S: AsRef<SelectInfoElem>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let data = if self.is_none() {
-            None
-        } else {
-            let (indices, mapping) = self.index.split_select(selection[0].as_ref());
-            let array: ArrayData = self
-                .elems
-                .iter()
-                .enumerate()
-                .map(|(i, el)| {
-                    if let Some(idx) = indices.get(&i) {
-                        let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                            .chain(selection[1..].iter().map(|x| x.as_ref()))
-                            .collect();
-                        el.inner().select(select.as_slice())
-                    } else {
-                        let idx = SelectInfoElem::empty();
-                        let select: SmallVec<[_; 3]> = std::iter::once(&idx)
-                            .chain(selection[1..].iter().map(|x| x.as_ref()))
-                            .collect();
-                        el.inner().select(select.as_slice())
-                    }
-                })
-                .process_results(|x| Stackable::vstack(x))??;
-            if let Some(m) = mapping {
-                Some(
-                    array
-                        .select_axis(0, SelectInfoElem::from(reverse_mapping(m)))
-                        .try_into()
-                        .map_err(Into::into)?,
-                )
-            } else {
-                Some(array.try_into().map_err(Into::into)?)
-            }
-        };
-        Ok(data)
+        let (indices, mapping, rest) = self.split_selection(selection)?;
+        let empty = SelectInfoElem::empty();
+        // Select from every element, even with an empty selection, so the result keeps its type.
+        let array: ArrayData = self
+            .elems
+            .iter()
+            .enumerate()
+            .map(|(i, el)| {
+                let select: SmallVec<[_; 3]> = std::iter::once(indices.get(&i).unwrap_or(&empty))
+                    .chain(rest.iter().map(|x| x.as_ref()))
+                    .collect();
+                el.inner()?.select(select.as_slice())
+            })
+            .process_results(|x| Stackable::vstack(x))??;
+        Self::restore_order(array, mapping)
     }
 
-    pub fn par_select<D, S>(&self, selection: &[S]) -> Result<Option<D>>
+    pub fn par_select<D, S>(&self, selection: &[S]) -> Result<D>
     where
         D: Into<ArrayData> + TryFrom<ArrayData> + ReadableArray + Clone,
         S: AsRef<SelectInfoElem> + Sync,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let data = if self.is_none() {
-            None
-        } else {
-            let (indices, mapping) = self.index.split_select(selection[0].as_ref());
-            let array: ArrayData = self
-                .elems
-                .par_iter()
-                .enumerate()
-                .flat_map(|(i, el)| {
-                    indices.get(&i).map(|idx| {
-                        let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                            .chain(selection[1..].iter().map(|x| x.as_ref()))
-                            .collect();
-                        el.inner().select(select.as_slice())
-                    })
+        let (indices, mapping, rest) = self.split_selection(selection)?;
+        let arrays: Vec<ArrayData> = self
+            .elems
+            .par_iter()
+            .enumerate()
+            .flat_map(|(i, el)| {
+                indices.get(&i).map(|idx| {
+                    let select: SmallVec<[_; 3]> = std::iter::once(idx)
+                        .chain(rest.iter().map(|x| x.as_ref()))
+                        .collect();
+                    el.inner()?.select(select.as_slice())
                 })
-                .collect::<Vec<_>>()
-                .into_iter()
-                .process_results(|x| Stackable::vstack(x))??;
-            if let Some(m) = mapping {
-                Some(
-                    array
-                        .select_axis(0, SelectInfoElem::from(reverse_mapping(m)))
-                        .try_into()
-                        .map_err(Into::into)?,
-                )
-            } else {
-                Some(array.try_into().map_err(Into::into)?)
-            }
-        };
-        Ok(data)
+            })
+            .collect::<Result<_>>()?;
+        Self::restore_order(Stackable::vstack(arrays.into_iter())?, mapping)
     }
 
     /// Activate the cache for all elements.
@@ -908,50 +873,54 @@ impl<B: Backend> Deref for StackedArrayElem<B> {
 }
 
 impl<B: Backend> StackedArrayElem<B> {
-    pub fn empty() -> Self {
-        Self(Arc::new(InnerStackedArrayElem {
-            shape: None,
-            elems: SmallVec::new(),
-            index: std::iter::empty().collect(),
-        }))
-    }
-
+    /// Stack elements, which must be present and agree in dtype and in all axes but the first.
     pub(crate) fn new(elems: SmallVec<[ArrayElem<B>; 96]>) -> Result<Self> {
-        ensure!(
-            elems
-                .iter()
-                .map(|x| x.lock().as_ref().map(|x| x.dtype()))
-                .all_equal(),
-            "all elements must have the same dtype"
-        );
-
-        let shapes: Vec<_> = elems
+        let (dtype, mut shape) = {
+            let first = elems
+                .first()
+                .context("cannot stack zero elements")?
+                .inner()?;
+            (first.dtype(), first.shape().clone())
+        };
+        ensure!(shape.ndim() > 0, "cannot stack 0-dimensional arrays");
+        let index: VecVecIndex = elems
             .iter()
-            .map(|x| x.lock().as_ref().map(|x| x.shape().clone()))
-            .collect();
-        ensure!(
-            shapes
-                .iter()
-                .map(|x| x.as_ref().map(|s| &s.as_ref()[1..]))
-                .all_equal(),
-            "all elements must have the same shape except for the first axis"
-        );
-        let index: VecVecIndex = shapes.iter().flatten().map(|x| x.as_ref()[0]).collect();
-        let shape = shapes.first().and_then(|x| {
-            x.as_ref().map(|s| {
-                let mut ss = s.clone();
-                ss[0] = index.len();
-                ss
+            .map(|x| {
+                let x = x.inner()?;
+                ensure!(x.dtype() == dtype, "all elements must have the same dtype");
+                ensure!(
+                    x.shape().ndim() == shape.ndim()
+                        && x.shape().as_ref()[1..] == shape.as_ref()[1..],
+                    "all elements must have the same shape except for the first axis"
+                );
+                Ok(x.shape()[0])
             })
-        });
+            .collect::<Result<_>>()?;
+        shape[0] = index.len();
         Ok(Self(Arc::new(InnerStackedArrayElem {
+            dtype,
             shape,
             elems,
             index,
         })))
     }
 
-    pub fn chunked<D>(&self, chunk_size: usize) -> StackedChunkedArrayElem<B, D>
+    /// Like [`new`](Self::new), but `None` if no element is present. Fails if only some are.
+    pub(crate) fn new_optional(
+        elems: impl IntoIterator<Item = ArrayElem<B>>,
+    ) -> Result<Option<Self>> {
+        let (present, missing): (SmallVec<[_; 96]>, SmallVec<[_; 96]>) =
+            elems.into_iter().partition(|x| !x.is_none());
+        match (present.is_empty(), missing.is_empty()) {
+            (true, _) => Ok(None),
+            (false, true) => Self::new(present).map(Some),
+            (false, false) => {
+                bail!("elements must be present in all or none of the stacked objects")
+            }
+        }
+    }
+
+    pub fn chunked<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
     {
@@ -971,15 +940,15 @@ pub struct ChunkedArrayElem<B: Backend, D> {
 }
 
 impl<B: Backend, D> ChunkedArrayElem<B, D> {
-    pub fn new(elem: ArrayElem<B>, chunk_size: usize) -> Self {
-        let num_items = elem.inner().shape()[0];
-        Self {
+    pub fn new(elem: ArrayElem<B>, chunk_size: usize) -> Result<Self> {
+        let num_items = elem.inner()?.shape()[0];
+        Ok(Self {
             elem,
             chunk_size,
             num_items,
             current_position: 0,
             phantom: std::marker::PhantomData,
-        }
+        })
     }
 }
 
@@ -987,36 +956,27 @@ impl<B, D> Iterator for ChunkedArrayElem<B, D>
 where
     B: Backend,
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
-    type Item = (D, usize, usize);
+    type Item = Result<(D, usize, usize)>;
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "iterator items can’t carry errors yet, see #84"
-    )]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.current_position >= self.num_items {
-            if self.current_position == 0 {
-                // return an empty array
-                self.current_position = 1;
-                Some((self.elem.inner().data().unwrap().try_into().unwrap(), 0, 0))
-            } else {
-                None
-            }
-        } else {
+        let (i, j) = if self.current_position < self.num_items {
             let i = self.current_position;
-            let j = std::cmp::min(self.num_items, self.current_position + self.chunk_size);
-            self.current_position = j;
-            let data = self
-                .elem
-                .inner()
-                .select_axis(0, SelectInfoElem::from(i..j))
-                .unwrap()
-                .try_into()
-                .unwrap();
-            Some((data, i, j))
-        }
+            (i, std::cmp::min(self.num_items, i + self.chunk_size))
+        } else if self.current_position == 0 {
+            // return an empty array
+            (0, 0)
+        } else {
+            return None;
+        };
+        self.current_position = j.max(1);
+        let data = self
+            .elem
+            .inner()
+            .and_then(|mut x| x.select_axis(0, SelectInfoElem::from(i..j)))
+            .and_then(|x| x.try_into().map_err(Into::into));
+        Some(data.map(|x| (x, i, j)))
     }
 }
 
@@ -1024,7 +984,7 @@ impl<B, D> ExactSizeIterator for ChunkedArrayElem<B, D>
 where
     B: Backend,
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
     fn len(&self) -> usize {
         let (n, remain) = div_rem(self.num_items, self.chunk_size);
@@ -1039,14 +999,17 @@ pub struct StackedChunkedArrayElem<B: Backend, D> {
 }
 
 impl<B: Backend, D> StackedChunkedArrayElem<B, D> {
-    pub(crate) fn new<I: Iterator<Item = ArrayElem<B>>>(elems: I, chunk_size: usize) -> Self {
-        Self {
+    pub(crate) fn new<I: Iterator<Item = ArrayElem<B>>>(
+        elems: I,
+        chunk_size: usize,
+    ) -> Result<Self> {
+        Ok(Self {
             arrays: elems
                 .map(|x| ChunkedArrayElem::new(x, chunk_size))
-                .collect(),
+                .collect::<Result<_>>()?,
             current_position: 0,
             current_array: 0,
-        }
+        })
     }
 }
 
@@ -1054,42 +1017,24 @@ impl<B, D> Iterator for StackedChunkedArrayElem<B, D>
 where
     B: Backend,
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
-    type Item = (D, usize, usize);
+    type Item = Result<(D, usize, usize)>;
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "iterator items can’t carry errors yet, see #84"
-    )]
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(mat) = self.arrays.get_mut(self.current_array) {
-            if let Some((data, start, stop)) = mat.next() {
+        let mat = self.arrays.get_mut(self.current_array)?;
+        match mat.next() {
+            Some(Ok((data, start, stop))) => {
                 let new_start = self.current_position;
                 let new_stop = new_start + stop - start;
                 self.current_position = new_stop;
-                Some((data, new_start, new_stop))
-            } else {
+                Some(Ok((data, new_start, new_stop)))
+            }
+            Some(Err(e)) => Some(Err(e)),
+            None => {
                 self.current_array += 1;
                 self.next()
             }
-        } else if self.current_position == 0 {
-            // return an empty array
-            self.current_position = 1;
-            Some((
-                self.arrays
-                    .first()?
-                    .elem
-                    .inner()
-                    .data()
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-                0,
-                0,
-            ))
-        } else {
-            None
         }
     }
 }
@@ -1098,7 +1043,7 @@ impl<B, D> ExactSizeIterator for StackedChunkedArrayElem<B, D>
 where
     B: Backend,
     D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: std::fmt::Debug,
+    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
     fn len(&self) -> usize {
         self.arrays.iter().map(|x| x.len()).sum()

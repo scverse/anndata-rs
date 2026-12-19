@@ -14,6 +14,7 @@ lint:
 
 test-rs:
     cargo test --all-targets
+    cargo test --doc  # `--all-targets` skips doctests
 
 test-py: venv
     uv run --no-sync pytest python/tests

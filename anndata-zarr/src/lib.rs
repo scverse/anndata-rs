@@ -450,7 +450,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             S: AsRef<SelectInfoElem>,
             D: Dimension,
         {
-            let sel = SelectInfoBounds::new(&selection, &dataset.shape());
+            let sel = SelectInfoBounds::new(&selection, &dataset.shape())?;
             if let Some(subset) = to_array_subset(sel) {
                 let arr = dataset
                     .dataset
@@ -507,7 +507,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             T: Element + 'static,
             S: AsRef<SelectInfoElem>,
         {
-            let selection = SelectInfoBounds::new(&selection, &container.shape());
+            let selection = SelectInfoBounds::new(&selection, &container.shape())?;
             let starts: Vec<_> = selection
                 .iter()
                 .flat_map(|x| {
@@ -561,7 +561,7 @@ where
     D: Dimension,
 {
     let mut view = arr.into_dyn();
-    let bounds = SelectInfoBounds::new(&info, &view.shape().into());
+    let bounds = SelectInfoBounds::new(&info, &view.shape().into())?;
     // Slice the view, then copy only once per indexed axis
     let mut picks = Vec::new();
     for (axis, x) in bounds.iter().enumerate() {

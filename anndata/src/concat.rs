@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexSet;
 use itertools::Itertools;
 use log::warn;
-use mitsein::{slice1::Slice1, vec1::Vec1};
+use mitsein::slice1::Slice1;
 use polars::chunked_array::builder::CategoricalChunkedBuilder;
 use polars::frame::DataFrame;
 use polars::prelude::{AnyValue, Categorical32Type, Column, DataType, IntoLazy, NamedFrom};
@@ -50,11 +50,11 @@ where
     // Concatenate var_names
     let common_vars = adatas
         .iter1()
-        .map(|x| x.var_names().into_iter().collect::<IndexSet<_>>());
+        .map(|x| anyhow::Ok(x.var_names()?.into_iter().collect::<IndexSet<_>>()));
     let common_vars: IndexSet<String> = match join {
-        JoinType::Inner => common_vars.reduce(|a, b| a.intersection(&b).cloned().collect()),
-        JoinType::Outer => common_vars.reduce(|a, b| a.union(&b).cloned().collect()),
-    };
+        JoinType::Inner => common_vars.reduce(|a, b| Ok(a?.intersection(&b?).cloned().collect())),
+        JoinType::Outer => common_vars.reduce(|a, b| Ok(a?.union(&b?).cloned().collect())),
+    }?;
     out.set_var_names(common_vars.iter().cloned().collect())?;
 
     // Concatenate vars
@@ -63,7 +63,7 @@ where
             .iter1()
             .map(|adata| {
                 let var = adata.read_var()?;
-                let var_names = adata.var_names();
+                let var_names = adata.var_names()?;
                 // Creating the series
                 let columns: Vec<_> = var
                     .columns()
@@ -82,7 +82,11 @@ where
 
     // Concatenate obs
     {
-        let obs_names = adatas.iter().flat_map(|adata| adata.obs_names()).collect();
+        let obs_names = adatas
+            .iter()
+            .map(|adata| adata.obs_names())
+            .flatten_ok()
+            .try_collect()?;
         out.set_obs_names(obs_names)?;
 
         let mut dfs: Vec<DataFrame> = adatas.iter().map(|adata| adata.read_obs()).try_collect()?;
@@ -106,44 +110,45 @@ where
     }
 
     // Concatenate X
-    if adatas.iter().any(|adata| adata.x().is_none()) {
+    if adatas
+        .iter()
+        .map(|adata| adata.x())
+        .process_results(|mut xs| xs.any(|x| x.is_none()))?
+    {
         warn!("Some AnnData objects have no X matrix. The concatenated X matrix will be None.");
     } else {
         // the writer gets an iterator that stops at the first error, which is then returned
-        let xs = align_vars(adatas, &common_vars, |adata| adata.x().get());
+        let xs = align_vars(adatas, &common_vars, |adata| adata.x()?.read());
         itertools::process_results(xs, |iter| out.set_x_from_iter(iter))??;
     }
 
     // Concatenate obsm
     {
-        let obsm: Vec<_> = adatas.iter().map(|x| x.obsm()).collect();
-        let common_keys = adatas
-            .iter1()
-            .map(|x| x.obsm().keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect());
+        let obsm: Vec<_> = adatas.iter().map(|x| x.obsm()).try_collect()?;
+        let common_keys = common_keys(adatas, |x| x.obsm()?.keys())?;
         for key in common_keys {
             let arrs = concat_axis_arrays(&obsm, &key)?;
-            itertools::process_results(arrs, |arrs| out.obsm().add_iter(&key, arrs))??;
+            itertools::process_results(arrs, |arrs| out.obsm()?.add_iter(&key, arrs))??;
         }
     }
 
     // Concatenate obsp block-diagonally: pairs from different objects stay empty
     {
-        let common_keys = adatas
-            .iter1()
-            .map(|x| x.obsp().keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect());
-        let n_obs_total: usize = adatas.iter().map(|adata| adata.n_obs()).sum();
+        let common_keys = common_keys(adatas, |x| x.obsp()?.keys())?;
+        let n_obs_total: usize = adatas
+            .iter()
+            .map(|adata| adata.n_obs())
+            .sum::<Result<_>>()?;
         for key in common_keys {
             let mut offset = 0;
             let blocks = adatas.iter().map(|adata| {
-                let n_obs = adata.n_obs();
+                let n_obs = adata.n_obs()?;
                 let cols: Vec<_> = (0..n_obs_total)
                     .map(|i| (offset..offset + n_obs).contains(&i).then(|| i - offset))
                     .collect();
                 offset += n_obs;
                 let arr: ArrayData = adata
-                    .obsp()
+                    .obsp()?
                     .get_item(&key)?
                     .with_context(|| format!("obsp[{key:?}] disappeared during concatenation"))?;
                 ensure!(
@@ -153,30 +158,25 @@ where
                 );
                 index_array(arr, &(0..n_obs).map(Some).collect::<Vec<_>>(), &cols)
             });
-            itertools::process_results(blocks, |blocks| out.obsp().add_iter(&key, blocks))??;
+            itertools::process_results(blocks, |blocks| out.obsp()?.add_iter(&key, blocks))??;
         }
     }
 
     // Concat layers, aligned to the joined vars like X
     {
-        let common_keys = adatas
-            .iter1()
-            .map(|x| x.layers().keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect());
+        let common_keys = common_keys(adatas, |x| x.layers()?.keys())?;
         for key in common_keys {
-            let arrs = align_vars(adatas, &common_vars, |adata| adata.layers().get_item(&key));
-            itertools::process_results(arrs, |arrs| out.layers().add_iter(&key, arrs))??;
+            let arrs = align_vars(adatas, &common_vars, |adata| adata.layers()?.get_item(&key));
+            itertools::process_results(arrs, |arrs| out.layers()?.add_iter(&key, arrs))??;
         }
     }
 
     // Add shared uns elements.
     {
-        let uns: Vec1<_> = adatas.iter1().map(|x| x.uns()).collect1();
-        let common_keys = adatas
-            .iter1()
-            .map(|x| x.uns().keys().into_iter().collect::<IndexSet<_>>())
-            .reduce(|a, b| a.intersection(&b).cloned().collect());
-        let (first, rest) = uns.split_first();
+        let (first, rest) = adatas.split_first();
+        let first = first.uns()?;
+        let rest: Vec<_> = rest.iter().map(|x| x.uns()).try_collect()?;
+        let common_keys = common_keys(adatas, |x| x.uns()?.keys())?;
         for key in common_keys {
             let Some(value) = first.get_item::<Data>(&key)? else {
                 continue;
@@ -187,12 +187,23 @@ where
                 |mut items| items.all(|v| v.as_ref() == Some(&value)),
             )?;
             if all_equal {
-                out.uns().add(&key, value)?;
+                out.uns()?.add(&key, value)?;
             }
         }
     }
 
     Ok(())
+}
+
+/// Keys present in the collection `keys` returns for each of `adatas`.
+fn common_keys<A: AnnDataOp>(
+    adatas: &Slice1<A>,
+    keys: impl Fn(&A) -> Result<Vec<String>>,
+) -> Result<IndexSet<String>> {
+    adatas
+        .iter1()
+        .map(|x| anyhow::Ok(keys(x)?.into_iter().collect::<IndexSet<_>>()))
+        .reduce(|a, b| Ok(a?.intersection(&b?).cloned().collect()))
 }
 
 fn merge_df(this: &mut DataFrame, other: &DataFrame) -> Result<()> {
@@ -390,11 +401,11 @@ fn align_vars<'a, A: AnnDataOp>(
     get: impl Fn(&A) -> Result<Option<ArrayData>> + 'a,
 ) -> impl Iterator<Item = Result<ArrayData>> + 'a {
     adatas.iter().map(move |adata| {
-        let var_names = adata.var_names();
+        let var_names = adata.var_names()?;
         let arr = get(adata)?.context("array disappeared during concatenation")?;
         index_array(
             arr,
-            &(0..adata.n_obs()).map(Some).collect::<Vec<_>>(),
+            &(0..adata.n_obs()?).map(Some).collect::<Vec<_>>(),
             &common_vars
                 .iter()
                 .map(|x| var_names.get_index(x))
@@ -412,7 +423,7 @@ fn concat_axis_arrays<'a, A: AxisArraysOp>(
     let shapes: Vec<_> = axis_arrays
         .iter()
         .map(|arr| {
-            arr.get(key)
+            arr.get(key)?
                 .and_then(|elem| elem.shape())
                 .with_context(|| format!("missing array for key: {key}"))
         })

@@ -12,7 +12,7 @@ use crate::{
     traits::AnnDataOp,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use itertools::Itertools;
 use std::{
     collections::HashSet,
@@ -57,9 +57,9 @@ impl<B: Backend> std::fmt::Display for AnnData<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "AnnData object with n_obs x n_vars = {} x {} backed at '{}'",
-            self.n_obs(),
-            self.n_vars(),
+            "AnnData object with n_obs × n_vars = {} × {} backed at '{}'",
+            self.n_obs.get(),
+            self.n_vars.get(),
             self.filename().display()
         )?;
         if let Some(obs) = self.obs.lock().as_ref().map(|x| x.get_column_names())
@@ -130,8 +130,10 @@ impl<B: Backend> AnnData<B> {
         // Read X
         let x = if file.exists("X")? {
             let x = ArrayElem::try_from(DataContainer::open(&file, "X")?)?;
-            n_obs.try_set(x.inner().shape()[0])?;
-            n_vars.try_set(x.inner().shape()[1])?;
+            let shape = x.inner()?.shape().clone();
+            ensure!(shape.ndim() >= 2, "X must have at least 2 dimensions");
+            n_obs.try_set(shape[0])?;
+            n_vars.try_set(shape[1])?;
             x
         } else {
             Slot::none()
@@ -140,7 +142,7 @@ impl<B: Backend> AnnData<B> {
         // Read obs
         let obs = if file.exists("obs")? {
             let obs = DataFrameElem::try_from(DataContainer::open(&file, "obs")?)?;
-            n_obs.try_set(obs.inner().height())?;
+            n_obs.try_set(obs.inner()?.height())?;
             obs
         } else {
             Slot::none()
@@ -149,7 +151,7 @@ impl<B: Backend> AnnData<B> {
         // Read var
         let var = if file.exists("var")? {
             let var = DataFrameElem::try_from(DataContainer::open(&file, "var")?)?;
-            n_vars.try_set(var.inner().height())?;
+            n_vars.try_set(var.inner()?.height())?;
             var
         } else {
             Slot::none()
@@ -251,45 +253,59 @@ impl<B: Backend> AnnData<B> {
 
         let adata = AnnData::<O>::new(filename)?;
 
-        adata.set_n_obs(self.n_obs())?;
-        adata.set_n_vars(self.n_vars())?;
+        adata.set_n_obs(self.n_obs()?)?;
+        adata.set_n_vars(self.n_vars()?)?;
 
         if !self.get_obs().is_none() && saved_fields.contains("obs") {
-            adata.set_obs_names(self.obs_names())?;
+            adata.set_obs_names(self.obs_names()?)?;
             adata.set_obs(self.read_obs()?)?;
         }
         if !self.get_var().is_none() && saved_fields.contains("var") {
-            adata.set_var_names(self.var_names())?;
+            adata.set_var_names(self.var_names()?)?;
             adata.set_var(self.read_var()?)?;
         }
 
         if saved_fields.contains("X") {
             if let Some(chunk_size) = chunk_size {
-                if !self.x().is_none() {
-                    adata.set_x_from_iter(self.x().iter::<ArrayData>(chunk_size).map(|x| x.0))?;
+                if let Some(chunks) = self.x.iter::<ArrayData>(chunk_size)? {
+                    chunks
+                        .map_ok(|x| x.0)
+                        .process_results(|iter| adata.set_x_from_iter(iter))??;
                 }
-            } else if let Some(x) = self.x().get::<ArrayData>()? {
+            } else if let Some(x) = self.x.read::<ArrayData>()? {
                 adata.set_x(x)?;
             }
         }
 
         if saved_fields.contains("obsm") {
-            adata.set_obsm(self.obsm().iter_item::<ArrayData>())?;
+            self.obsm()?
+                .iter_item::<ArrayData>()?
+                .process_results(|it| adata.set_obsm(it))??;
         }
         if saved_fields.contains("obsp") {
-            adata.set_obsp(self.obsp().iter_item::<ArrayData>())?;
+            self.obsp()?
+                .iter_item::<ArrayData>()?
+                .process_results(|it| adata.set_obsp(it))??;
         }
         if saved_fields.contains("varm") {
-            adata.set_varm(self.varm().iter_item::<ArrayData>())?;
+            self.varm()?
+                .iter_item::<ArrayData>()?
+                .process_results(|it| adata.set_varm(it))??;
         }
         if saved_fields.contains("varp") {
-            adata.set_varp(self.varp().iter_item::<ArrayData>())?;
+            self.varp()?
+                .iter_item::<ArrayData>()?
+                .process_results(|it| adata.set_varp(it))??;
         }
         if saved_fields.contains("uns") {
-            adata.set_uns(self.uns().iter_item::<Data>())?;
+            self.uns()?
+                .iter_item::<Data>()?
+                .process_results(|it| adata.set_uns(it))??;
         }
         if saved_fields.contains("layers") {
-            adata.set_layers(self.layers().iter_item::<ArrayData>())?;
+            self.layers()?
+                .iter_item::<ArrayData>()?
+                .process_results(|it| adata.set_layers(it))??;
         }
 
         adata.close()
@@ -302,49 +318,50 @@ impl<B: Backend> AnnData<B> {
         S: AsRef<[SelectInfoElem]>,
         P: AsRef<Path>,
     {
-        let adata = AnnData::<O>::new(filename)?;
-        let obs_idx = &selection.as_ref()[0];
-        let var_idx = &selection.as_ref()[1];
+        // Extra axes beyond obs/var are passed through to N-D X and layers below.
+        let [obs_idx, var_idx, ..] = selection.as_ref() else {
+            bail!("write_select needs at least an obs and a var selection");
+        };
         let full = SelectInfoElem::full();
-
-        let n_obs = SelectInfoElemBounds::new(&obs_idx, self.n_obs()).len();
-        let n_vars = SelectInfoElemBounds::new(&var_idx, self.n_vars()).len();
+        let n_obs = SelectInfoElemBounds::new(&obs_idx, self.n_obs()?)?.len();
+        let n_vars = SelectInfoElemBounds::new(&var_idx, self.n_vars()?)?.len();
+        let adata = AnnData::<O>::new(filename)?;
         adata.set_n_obs(n_obs)?;
         adata.set_n_vars(n_vars)?;
 
         if !self.get_obs().is_none() {
-            adata.set_obs_names(self.obs_names().select(obs_idx))?;
-            let obs = Selectable::select_axis(&self.read_obs()?, 0, obs_idx);
+            adata.set_obs_names(self.obs_names()?.select(obs_idx)?)?;
+            let obs = Selectable::select_axis(&self.read_obs()?, 0, obs_idx)?;
             adata.set_obs(obs)?;
         }
         if !self.get_var().is_none() {
-            adata.set_var_names(self.var_names().select(var_idx))?;
-            let var = Selectable::select_axis(&self.read_var()?, 0, var_idx);
+            adata.set_var_names(self.var_names()?.select(var_idx)?)?;
+            let var = Selectable::select_axis(&self.read_var()?, 0, var_idx)?;
             adata.set_var(var)?;
         }
 
-        if let Some(x) = self.x().slice::<ArrayData, _>(&selection)? {
+        if let Some(x) = self.x.slice::<ArrayData, _>(&selection)? {
             adata.set_x(x)?;
         }
 
-        adata.set_obsm(
-            self.obsm()
-                .iter_item_slice::<ArrayData, _>(&[obs_idx.clone(), full.clone()]),
-        )?;
-        adata.set_obsp(
-            self.obsp()
-                .iter_item_slice::<ArrayData, _>(&[obs_idx.clone(), obs_idx.clone()]),
-        )?;
-        adata.set_varm(
-            self.varm()
-                .iter_item_slice::<ArrayData, _>(&[var_idx.clone(), full]),
-        )?;
-        adata.set_varp(
-            self.varp()
-                .iter_item_slice::<ArrayData, _>(&[var_idx.clone(), var_idx.clone()]),
-        )?;
-        adata.set_uns(self.uns().iter_item::<Data>())?;
-        adata.set_layers(self.layers().iter_item_slice::<ArrayData, _>(&selection))?;
+        self.obsm()?
+            .iter_item_slice::<ArrayData, _>([obs_idx.clone(), full.clone()])?
+            .process_results(|it| adata.set_obsm(it))??;
+        self.obsp()?
+            .iter_item_slice::<ArrayData, _>([obs_idx.clone(), obs_idx.clone()])?
+            .process_results(|it| adata.set_obsp(it))??;
+        self.varm()?
+            .iter_item_slice::<ArrayData, _>([var_idx.clone(), full])?
+            .process_results(|it| adata.set_varm(it))??;
+        self.varp()?
+            .iter_item_slice::<ArrayData, _>([var_idx.clone(), var_idx.clone()])?
+            .process_results(|it| adata.set_varp(it))??;
+        self.uns()?
+            .iter_item::<Data>()?
+            .process_results(|it| adata.set_uns(it))??;
+        self.layers()?
+            .iter_item_slice::<ArrayData, _>(&selection)?
+            .process_results(|it| adata.set_layers(it))??;
 
         adata.close()
     }
@@ -385,6 +402,13 @@ impl<B: Backend> AnnData<B> {
         );
         let obs_ix = &slice[0];
         let var_ix = &slice[1];
+        // Check the selection before modifying anything
+        let new_n_obs = (!obs_lock.is_empty())
+            .then(|| anyhow::Ok(SelectInfoElemBounds::new(obs_ix, obs_lock.get())?.len()))
+            .transpose()?;
+        let new_n_vars = (!vars_lock.is_empty())
+            .then(|| anyhow::Ok(SelectInfoElemBounds::new(var_ix, vars_lock.get())?.len()))
+            .transpose()?;
 
         self.x
             .lock()
@@ -430,11 +454,11 @@ impl<B: Backend> AnnData<B> {
             .map(|layers| layers.subset(&[obs_ix, var_ix]))
             .transpose()?;
 
-        if !obs_lock.is_empty() {
-            obs_lock.set(SelectInfoElemBounds::new(obs_ix, obs_lock.get()).len());
+        if let Some(n) = new_n_obs {
+            obs_lock.set(n);
         }
-        if !vars_lock.is_empty() {
-            vars_lock.set(SelectInfoElemBounds::new(var_ix, vars_lock.get()).len());
+        if let Some(n) = new_n_vars {
+            vars_lock.set(n);
         }
 
         Ok(())

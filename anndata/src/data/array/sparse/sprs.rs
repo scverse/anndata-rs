@@ -13,8 +13,8 @@ use crate::{
         AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, get_default_write_config,
     },
     data::{
-        DynArray, Element, MetaData, SelectInfo, SelectInfoElem, SelectInfoElemBounds, Shape,
-        Stackable,
+        DynArray, Element, MetaData, SelectInfo, SelectInfoBounds, SelectInfoElem,
+        SelectInfoElemBounds, Shape, Stackable,
     },
 };
 
@@ -447,39 +447,24 @@ where
 impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
     Selectable for CsMatI<N, T, u64>
 {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "`Selectable::select` can’t fail yet, see #84"
-    )]
-    fn select<S>(&self, info: &[S]) -> Self
-    where
-        S: AsRef<crate::data::SelectInfoElem>,
-    {
+    fn select(&self, info: &SelectInfoBounds) -> Self {
         let rows = self.rows();
         let cols = self.cols();
-
-        let row_bounds = SelectInfoElemBounds::new(info[0].as_ref(), rows);
-        let full = SelectInfoElem::full();
-        let col_bounds = if info.len() > 1 {
-            SelectInfoElemBounds::new(info[1].as_ref(), cols)
-        } else {
-            SelectInfoElemBounds::new(&full, cols)
-        };
-
-        let indptr_obj = self.indptr();
-        let indptr_slice = indptr_obj.as_slice().unwrap();
+        let (row_bounds, col_bounds) = (&info.as_ref()[0], &info.as_ref()[1]);
+        let indptr = self.indptr();
+        let indptr = indptr.to_proper();
         let shape = (row_bounds.len(), col_bounds.len());
 
         // The major axis is rows for CSR and columns for CSC; the selection
         // logic is otherwise identical.
         let (storage, minor_dim, major_bounds, minor_bounds) = if self.is_csr() {
-            (CompressedStorage::CSR, cols, &row_bounds, &col_bounds)
+            (CompressedStorage::CSR, cols, row_bounds, col_bounds)
         } else {
-            (CompressedStorage::CSC, rows, &col_bounds, &row_bounds)
+            (CompressedStorage::CSC, rows, col_bounds, row_bounds)
         };
 
         let (new_indptr, new_indices, new_data) = select_compressed(
-            indptr_slice,
+            &indptr,
             self.indices(),
             self.data(),
             minor_dim,
@@ -760,7 +745,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                 };
                 let minor_axis = 1 - major_axis;
                 let major_bounds =
-                    SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis]);
+                    SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis])?;
                 let (major_len, runs) = contiguous_runs(&major_bounds);
                 let minor_len = shape[minor_axis];
 
@@ -840,7 +825,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                 } else {
                     let mut minor_only = [SelectInfoElem::full(), SelectInfoElem::full()];
                     minor_only[minor_axis] = selection[minor_axis].clone();
-                    Ok(res.select(&minor_only))
+                    res.try_select(&minor_only)
                 }
             }
             _ => bail!("Cannot read sparse matrix from group."),
@@ -997,10 +982,12 @@ mod sparse_tests {
         ];
 
         for (label, cols) in cases {
-            let selected = m.select(&[
-                SelectInfoElem::Index(rows.clone()),
-                SelectInfoElem::Index(cols.clone()),
-            ]);
+            let selected = m
+                .try_select(&[
+                    SelectInfoElem::Index(rows.clone()),
+                    SelectInfoElem::Index(cols.clone()),
+                ])
+                .unwrap();
             let expected = dense_select(&m, &rows, &cols);
             assert_eq!(selected.cols(), cols.len(), "{label}: column count");
             assert_matches_dense(&selected, &expected, cols.len());
@@ -1013,14 +1000,18 @@ mod sparse_tests {
     fn test_select_contiguous_slice_matches_index_list() {
         let m = sample_csr(10, 12);
         let rows: Vec<usize> = vec![0, 2, 4, 6];
-        let by_slice = m.select(&[
-            SelectInfoElem::Index(rows.clone()),
-            SelectInfoElem::from(3..9),
-        ]);
-        let by_index = m.select(&[
-            SelectInfoElem::Index(rows),
-            SelectInfoElem::Index((3..9).collect()),
-        ]);
+        let by_slice = m
+            .try_select(&[
+                SelectInfoElem::Index(rows.clone()),
+                SelectInfoElem::from(3..9),
+            ])
+            .unwrap();
+        let by_index = m
+            .try_select(&[
+                SelectInfoElem::Index(rows),
+                SelectInfoElem::Index((3..9).collect()),
+            ])
+            .unwrap();
         assert_eq!(by_slice.indptr().as_slice(), by_index.indptr().as_slice());
         assert_eq!(by_slice.indices(), by_index.indices());
         assert_eq!(by_slice.data(), by_index.data());
@@ -1040,8 +1031,8 @@ mod sparse_tests {
             SelectInfoElem::Index(cols.clone()),
         ];
 
-        let from_csr = csr.select(&info);
-        let from_csc = csc.select(&info);
+        let from_csr = csr.try_select(&info).unwrap();
+        let from_csc = csc.try_select(&info).unwrap();
         assert!(from_csc.is_csc());
         assert_eq!(from_csc.shape(), from_csr.shape());
 
@@ -1066,10 +1057,12 @@ mod sparse_tests {
         let data = vec![1.0f64, 2.0, 3.0];
         let m: CsMatI<f64, i64, u64> = CsMatI::new((2, cols), indptr, indices, data);
 
-        let selected = m.select(&[
-            SelectInfoElem::full(),
-            SelectInfoElem::Index(vec![25_000_000, 10, 40_000_000]),
-        ]);
+        let selected = m
+            .try_select(&[
+                SelectInfoElem::full(),
+                SelectInfoElem::Index(vec![25_000_000, 10, 40_000_000]),
+            ])
+            .unwrap();
         assert_eq!(selected.shape(), (2, 3));
         assert_eq!(selected.get(0, 1).copied().unwrap_or(0.0), 1.0);
         assert_eq!(selected.get(0, 2).copied().unwrap_or(0.0), 2.0);

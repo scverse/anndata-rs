@@ -74,7 +74,9 @@ impl AnnDataSet {
             .extract()
     }
 
-    pub fn inner_ref<B: Backend>(&self) -> anndata::container::Inner<'_, anndata::AnnDataSet<B>> {
+    pub fn inner_ref<B: Backend>(
+        &self,
+    ) -> Result<anndata::container::Inner<'_, anndata::AnnDataSet<B>>> {
         self.0
             .downcast_ref::<Slot<anndata::AnnDataSet<B>>>()
             .expect("downcast to AnnDataSet failed")
@@ -82,11 +84,11 @@ impl AnnDataSet {
     }
 
     fn select_obs(&self, ix: &Bound<'_, PyAny>) -> PyResult<SelectInfoElem> {
-        select_by_names(ix, || self.0.obs_names(), self.n_obs())
+        select_by_names(ix, || self.0.obs_names(), self.n_obs()?)
     }
 
     fn select_var(&self, ix: &Bound<'_, PyAny>) -> PyResult<SelectInfoElem> {
-        select_by_names(ix, || self.0.var_names(), self.n_vars())
+        select_by_names(ix, || self.0.var_names(), self.n_vars()?)
     }
 }
 
@@ -138,7 +140,7 @@ impl AnnDataSet {
     /// -------
     /// tuple[int, int]
     #[getter]
-    pub fn shape(&self) -> (usize, usize) {
+    pub fn shape(&self) -> Result<(usize, usize)> {
         self.0.shape()
     }
 
@@ -148,8 +150,8 @@ impl AnnDataSet {
     /// -------
     /// int
     #[getter]
-    pub fn n_obs(&self) -> usize {
-        self.shape().0
+    pub fn n_obs(&self) -> Result<usize> {
+        Ok(self.shape()?.0)
     }
 
     /// Number of variables/features.
@@ -158,8 +160,8 @@ impl AnnDataSet {
     /// -------
     /// int
     #[getter]
-    pub fn n_vars(&self) -> usize {
-        self.shape().1
+    pub fn n_vars(&self) -> Result<usize> {
+        Ok(self.shape()?.1)
     }
 
     /// Names of observations.
@@ -168,8 +170,8 @@ impl AnnDataSet {
     /// -------
     /// list[str]
     #[getter]
-    pub fn obs_names(&self) -> Vec<String> {
-        self.0.obs_names().into_vec()
+    pub fn obs_names(&self) -> Result<Vec<String>> {
+        Ok(self.0.obs_names()?.into_vec())
     }
     #[setter(obs_names)]
     pub fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
@@ -187,8 +189,8 @@ impl AnnDataSet {
     /// -------
     /// list[str]
     #[getter]
-    pub fn var_names(&self) -> Vec<String> {
-        self.0.var_names().into_vec()
+    pub fn var_names(&self) -> Result<Vec<String>> {
+        Ok(self.0.var_names()?.into_vec())
     }
     #[setter(var_names)]
     pub fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
@@ -206,7 +208,7 @@ impl AnnDataSet {
     /// -------
     /// PyArrayElem
     #[getter(X)]
-    pub fn get_x(&self) -> Option<PyArrayElem> {
+    pub fn get_x(&self) -> Result<Option<PyArrayElem>> {
         self.0.get_x()
     }
 
@@ -216,7 +218,7 @@ impl AnnDataSet {
     /// -------
     /// PyDataFrameElem
     #[getter(obs)]
-    fn get_obs(&self) -> Option<PyDataFrameElem> {
+    fn get_obs(&self) -> Result<Option<PyDataFrameElem>> {
         self.0.get_obs()
     }
     #[setter(obs)]
@@ -230,7 +232,7 @@ impl AnnDataSet {
     /// -------
     /// PyDataFrameElem
     #[getter(var)]
-    fn get_var(&self) -> Option<PyDataFrameElem> {
+    fn get_var(&self) -> Result<Option<PyDataFrameElem>> {
         self.0.get_var()
     }
     #[setter(var)]
@@ -244,7 +246,7 @@ impl AnnDataSet {
     /// -------
     /// PyElemCollection
     #[getter(uns)]
-    pub fn get_uns(&self) -> Option<PyElemCollection> {
+    pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         self.0.get_uns()
     }
     #[setter(uns)]
@@ -253,7 +255,7 @@ impl AnnDataSet {
     }
 
     #[getter(obsm)]
-    pub fn get_obsm(&self) -> Option<PyAxisArrays> {
+    pub fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsm()
     }
     #[setter(obsm)]
@@ -262,7 +264,7 @@ impl AnnDataSet {
     }
 
     #[getter(obsp)]
-    pub fn get_obsp(&self) -> Option<PyAxisArrays> {
+    pub fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_obsp()
     }
     #[setter(obsp)]
@@ -271,7 +273,7 @@ impl AnnDataSet {
     }
 
     #[getter(varm)]
-    pub fn get_varm(&self) -> Option<PyAxisArrays> {
+    pub fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varm()
     }
     #[setter(varm)]
@@ -280,7 +282,7 @@ impl AnnDataSet {
     }
 
     #[getter(varp)]
-    pub fn get_varp(&self) -> Option<PyAxisArrays> {
+    pub fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
         self.0.get_varp()
     }
     #[setter(varp)]
@@ -294,7 +296,7 @@ impl AnnDataSet {
     /// -------
     /// StackedAnnData
     #[getter(adatas)]
-    pub fn adatas(&self) -> StackedAnnData {
+    pub fn adatas(&self) -> Result<StackedAnnData> {
         self.0.get_adatas()
     }
 
@@ -360,7 +362,7 @@ impl AnnDataSet {
         text_signature = "($self, chunk_size=500, /)",
         name = "chunked_X",
     )]
-    pub fn chunked_x(&self, chunk_size: usize) -> PyChunkedArray {
+    pub fn chunked_x(&self, chunk_size: usize) -> Result<PyChunkedArray> {
         self.0.chunked_x(chunk_size)
     }
 
@@ -412,22 +414,22 @@ pub struct StackedAnnData(pub Slot<anndata::StackedAnnData>);
 */
 
 trait AnnDataSetTrait: Send + Sync + Downcast {
-    fn shape(&self) -> (usize, usize);
-    fn obs_names(&self) -> DataFrameIndex;
+    fn shape(&self) -> Result<(usize, usize)>;
+    fn obs_names(&self) -> Result<DataFrameIndex>;
     fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()>;
     fn obs_ix(&self, index: &Bound<'_, PyAny>) -> Result<Vec<usize>>;
-    fn var_names(&self) -> DataFrameIndex;
+    fn var_names(&self) -> Result<DataFrameIndex>;
     fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()>;
     fn var_ix(&self, index: Bound<'_, PyAny>) -> Result<Vec<usize>>;
 
-    fn get_x(&self) -> Option<PyArrayElem>;
-    fn get_obs(&self) -> Option<PyDataFrameElem>;
-    fn get_var(&self) -> Option<PyDataFrameElem>;
-    fn get_uns(&self) -> Option<PyElemCollection>;
-    fn get_obsm(&self) -> Option<PyAxisArrays>;
-    fn get_obsp(&self) -> Option<PyAxisArrays>;
-    fn get_varm(&self) -> Option<PyAxisArrays>;
-    fn get_varp(&self) -> Option<PyAxisArrays>;
+    fn get_x(&self) -> Result<Option<PyArrayElem>>;
+    fn get_obs(&self) -> Result<Option<PyDataFrameElem>>;
+    fn get_var(&self) -> Result<Option<PyDataFrameElem>>;
+    fn get_uns(&self) -> Result<Option<PyElemCollection>>;
+    fn get_obsm(&self) -> Result<Option<PyAxisArrays>>;
+    fn get_obsp(&self) -> Result<Option<PyAxisArrays>>;
+    fn get_varm(&self) -> Result<Option<PyAxisArrays>>;
+    fn get_varp(&self) -> Result<Option<PyAxisArrays>>;
 
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()>;
     fn set_var(&self, var: Option<Bound<'_, PyAny>>) -> Result<()>;
@@ -437,7 +439,7 @@ trait AnnDataSetTrait: Send + Sync + Downcast {
     fn set_varm(&self, varm: Option<HashMap<String, PyArrayData>>) -> Result<()>;
     fn set_varp(&self, varp: Option<HashMap<String, PyArrayData>>) -> Result<()>;
 
-    fn get_adatas(&self) -> StackedAnnData;
+    fn get_adatas(&self) -> Result<StackedAnnData>;
 
     fn to_adata<'py>(
         &self,
@@ -454,7 +456,7 @@ trait AnnDataSetTrait: Send + Sync + Downcast {
         out_dir: PathBuf,
     ) -> Result<HashMap<String, AnnData>>;
 
-    fn chunked_x(&self, chunk_size: usize) -> PyChunkedArray;
+    fn chunked_x(&self, chunk_size: usize) -> Result<PyChunkedArray>;
 
     fn backend(&self) -> &str;
     fn is_closed(&self) -> bool;
@@ -466,108 +468,80 @@ trait AnnDataSetTrait: Send + Sync + Downcast {
 impl_downcast!(AnnDataSetTrait);
 
 impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
-    fn shape(&self) -> (usize, usize) {
-        let inner = self.inner();
-        (inner.n_obs(), inner.n_vars())
+    fn shape(&self) -> Result<(usize, usize)> {
+        let inner = self.inner()?;
+        Ok((inner.n_obs()?, inner.n_vars()?))
     }
 
-    fn obs_names(&self) -> DataFrameIndex {
-        self.inner().obs_names()
+    fn obs_names(&self) -> Result<DataFrameIndex> {
+        self.inner()?.obs_names()
     }
 
     fn set_obs_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         let obs_names: Result<DataFrameIndex> = Ok(extract_strings(&names)?.into());
-        self.inner().set_obs_names(obs_names?)
+        self.inner()?.set_obs_names(obs_names?)
     }
 
     fn obs_ix(&self, index: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
         let names = extract_strings(index)?;
-        self.inner().obs_ix(names.iter().map(String::as_str))
+        self.inner()?.obs_ix(names.iter().map(String::as_str))
     }
 
-    fn var_names(&self) -> DataFrameIndex {
-        self.inner().var_names()
+    fn var_names(&self) -> Result<DataFrameIndex> {
+        self.inner()?.var_names()
     }
 
     fn set_var_names(&self, names: Bound<'_, PyAny>) -> Result<()> {
         let var_names: Result<DataFrameIndex> = Ok(extract_strings(&names)?.into());
-        self.inner().set_var_names(var_names?)
+        self.inner()?.set_var_names(var_names?)
     }
 
     fn var_ix(&self, index: Bound<'_, PyAny>) -> Result<Vec<usize>> {
         let names = extract_strings(&index)?;
-        self.inner().var_ix(names.iter().map(String::as_str))
+        self.inner()?.var_ix(names.iter().map(String::as_str))
     }
 
-    fn get_x(&self) -> Option<PyArrayElem> {
-        Some(self.inner().x().into())
+    fn get_x(&self) -> Result<Option<PyArrayElem>> {
+        Ok(self.inner()?.x()?.map(Into::into))
     }
-    fn get_obs(&self) -> Option<PyDataFrameElem> {
-        let inner = self.inner();
+    fn get_obs(&self) -> Result<Option<PyDataFrameElem>> {
+        let inner = self.inner()?;
         let obs = inner.get_anno().get_obs();
-        if obs.is_none() {
-            None
-        } else {
-            Some(obs.clone().into())
-        }
+        Ok((!obs.is_none()).then(|| obs.clone().into()))
     }
-    fn get_var(&self) -> Option<PyDataFrameElem> {
-        let inner = self.inner();
+    fn get_var(&self) -> Result<Option<PyDataFrameElem>> {
+        let inner = self.inner()?;
         let var = inner.get_anno().get_var();
-        if var.is_none() {
-            None
-        } else {
-            Some(var.clone().into())
-        }
+        Ok((!var.is_none()).then(|| var.clone().into()))
     }
-    fn get_uns(&self) -> Option<PyElemCollection> {
-        let inner = self.inner();
-        let uns = inner.get_anno().uns();
-        if uns.is_none() {
-            None
-        } else {
-            Some(uns.clone().into())
-        }
+    fn get_uns(&self) -> Result<Option<PyElemCollection>> {
+        let inner = self.inner()?;
+        let uns = inner.get_anno().uns()?;
+        Ok((!uns.is_none()).then(|| uns.clone().into()))
     }
-    fn get_obsm(&self) -> Option<PyAxisArrays> {
-        let inner = self.inner();
-        let obsm = inner.get_anno().obsm();
-        if obsm.is_none() {
-            None
-        } else {
-            Some(obsm.clone().into())
-        }
+    fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
+        let inner = self.inner()?;
+        let obsm = inner.get_anno().obsm()?;
+        Ok((!obsm.is_none()).then(|| obsm.clone().into()))
     }
-    fn get_obsp(&self) -> Option<PyAxisArrays> {
-        let inner = self.inner();
-        let obsp = inner.get_anno().obsp();
-        if obsp.is_none() {
-            None
-        } else {
-            Some(obsp.clone().into())
-        }
+    fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
+        let inner = self.inner()?;
+        let obsp = inner.get_anno().obsp()?;
+        Ok((!obsp.is_none()).then(|| obsp.clone().into()))
     }
-    fn get_varm(&self) -> Option<PyAxisArrays> {
-        let inner = self.inner();
-        let varm = inner.get_anno().varm();
-        if varm.is_none() {
-            None
-        } else {
-            Some(varm.clone().into())
-        }
+    fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
+        let inner = self.inner()?;
+        let varm = inner.get_anno().varm()?;
+        Ok((!varm.is_none()).then(|| varm.clone().into()))
     }
-    fn get_varp(&self) -> Option<PyAxisArrays> {
-        let inner = self.inner();
-        let varp = inner.get_anno().varp();
-        if varp.is_none() {
-            None
-        } else {
-            Some(varp.clone().into())
-        }
+    fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
+        let inner = self.inner()?;
+        let varp = inner.get_anno().varp()?;
+        Ok((!varp.is_none()).then(|| varp.clone().into()))
     }
 
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(x) = obs {
             let py = x.py();
             let ob = if isinstance_of_pandas(&x)? {
@@ -584,7 +558,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_var(&self, var: Option<Bound<'_, PyAny>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(x) = var {
             let py = x.py();
             let ob = if isinstance_of_pandas(&x)? {
@@ -601,7 +575,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_uns(&self, uns: Option<HashMap<String, PyData>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(u) = uns {
             inner.set_uns(u)?;
         } else {
@@ -610,7 +584,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_obsm(&self, obsm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(o) = obsm {
             inner.set_obsm(o)?;
         } else {
@@ -619,7 +593,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_obsp(&self, obsp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(o) = obsp {
             inner.set_obsp(o)?;
         } else {
@@ -628,7 +602,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_varm(&self, varm: Option<HashMap<String, PyArrayData>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(v) = varm {
             inner.set_varm(v)?;
         } else {
@@ -637,7 +611,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
     fn set_varp(&self, varp: Option<HashMap<String, PyArrayData>>) -> Result<()> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(v) = varp {
             inner.set_varp(v)?;
         } else {
@@ -646,8 +620,8 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         Ok(())
     }
 
-    fn get_adatas(&self) -> StackedAnnData {
-        self.inner().adatas().clone().into()
+    fn get_adatas(&self) -> Result<StackedAnnData> {
+        Ok(self.inner()?.adatas().clone().into())
     }
 
     fn to_adata<'py>(
@@ -658,7 +632,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         file: Option<PathBuf>,
         backend: Option<&str>,
     ) -> Result<Bound<'py, PyAny>> {
-        let inner = self.inner();
+        let inner = self.inner()?;
         if let Some(file) = file {
             let backend = get_backend(&file, backend);
             match backend {
@@ -670,8 +644,8 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
             }
         } else {
             let adata = PyAnnData::new(py)?;
-            let obs_slice = SelectInfoElemBounds::new(&slice[0], inner.n_obs());
-            let var_slice = SelectInfoElemBounds::new(&slice[1], inner.n_vars());
+            let obs_slice = SelectInfoElemBounds::new(&slice[0], inner.n_obs()?)?;
+            let var_slice = SelectInfoElemBounds::new(&slice[1], inner.n_vars()?)?;
             let n_obs = obs_slice.len();
             let n_vars = var_slice.len();
             adata.set_n_obs(n_obs)?;
@@ -679,28 +653,28 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
 
             if copy_x {
                 // Set X
-                if let Some(x) = inner.x().slice::<ArrayData, _>(slice)? {
+                if let Some(x) = inner.x()?.slice::<ArrayData, _>(slice)? {
                     adata.set_x(x)?;
                 }
             }
             {
                 // Set obs and var
-                adata.set_obs_names(inner.obs_names().select(&slice[0]))?;
-                adata.set_obs(inner.read_obs()?.select_axis(0, &slice[0]))?;
-                adata.set_var_names(inner.var_names().select(&slice[1]))?;
-                adata.set_var(inner.read_var()?.select_axis(0, &slice[1]))?;
+                adata.set_obs_names(inner.obs_names()?.select(&slice[0])?)?;
+                adata.set_obs(inner.read_obs()?.select_axis(0, &slice[0])?)?;
+                adata.set_var_names(inner.var_names()?.select(&slice[1])?)?;
+                adata.set_var(inner.read_var()?.select_axis(0, &slice[1])?)?;
             }
-            copy_uns(inner.uns(), adata.uns())?;
-            copy_axis_arrays(inner.obsm(), adata.obsm(), [Some(&slice[0]), None])?;
+            copy_uns(inner.uns()?, adata.uns()?)?;
+            copy_axis_arrays(inner.obsm()?, adata.obsm()?, [Some(&slice[0]), None])?;
             copy_axis_arrays(
-                inner.obsp(),
-                adata.obsp(),
+                inner.obsp()?,
+                adata.obsp()?,
                 [Some(&slice[0]), Some(&slice[0])],
             )?;
-            copy_axis_arrays(inner.varm(), adata.varm(), [Some(&slice[1]), None])?;
+            copy_axis_arrays(inner.varm()?, adata.varm()?, [Some(&slice[1]), None])?;
             copy_axis_arrays(
-                inner.varp(),
-                adata.varp(),
+                inner.varp()?,
+                adata.varp()?,
                 [Some(&slice[1]), Some(&slice[1])],
             )?;
             Ok(adata.into_pyobject(py)?)
@@ -712,7 +686,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         key: Bound<'_, PyAny>,
         out_dir: PathBuf,
     ) -> Result<HashMap<String, AnnData>> {
-        let inner = self.inner();
+        let inner = self.inner()?;
 
         let keys = if let Ok(key) = key.extract::<String>() {
             let obs = inner.read_obs()?;
@@ -732,8 +706,11 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
             .collect()
     }
 
-    fn chunked_x(&self, chunk_size: usize) -> PyChunkedArray {
-        self.inner().x().chunked(chunk_size).into()
+    fn chunked_x(&self, chunk_size: usize) -> Result<PyChunkedArray> {
+        Ok(match self.inner()?.x()? {
+            Some(x) => x.chunked(chunk_size)?.into(),
+            None => std::iter::empty().into(),
+        })
     }
 
     fn backend(&self) -> &str {

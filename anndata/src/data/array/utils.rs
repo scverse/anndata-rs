@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use itertools::Itertools;
 use num::Integer;
 use num::traits::{FromPrimitive, ToPrimitive};
-use sprs::CsMatI;
+use sprs::{CsMatI, SpIndex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatError {
@@ -128,23 +128,20 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
 /// - offset: offsets (indptr)
 /// - indices: minor indices
 /// - data: values in the matrix
-#[expect(
-    clippy::unwrap_used,
-    reason = "called from `Selectable::select`, which can’t fail yet, see #84"
-)]
-pub(crate) fn cs_major_minor_index<I1, I2, Ix, Iptr, T>(
+///
+/// The indices must be valid, i.e. checked like [`CsrNonCanonical::from_csr_data`] does.
+pub(crate) fn cs_major_minor_index<I1, I2, Ix, T>(
     major_idx: I1,
     minor_idx: I2,
     len_minor: usize,
-    offsets: &[Iptr],
+    offsets: &[u64],
     indices: &[Ix],
     data: &[T],
-) -> (Vec<Iptr>, Vec<Ix>, Vec<T>)
+) -> (Vec<u64>, Vec<Ix>, Vec<T>)
 where
     I1: Iterator<Item = usize> + Clone,
     I2: Iterator<Item = usize> + Clone,
-    Ix: Integer + ToPrimitive + FromPrimitive + Clone,
-    Iptr: Integer + ToPrimitive + FromPrimitive + Clone,
+    Ix: SpIndex,
     T: Clone,
 {
     // Compute the occurrence of each minor index, as the same index can occur multiple times
@@ -153,11 +150,11 @@ where
 
     // Compute new offsets (this is the row/column pointer array for the new matrix)
     let mut new_nnz = 0;
-    let new_offsets = std::iter::once(Iptr::zero())
+    let new_offsets = std::iter::once(0)
         .chain(major_idx.clone().map(|i| {
-            (offsets[i].to_usize().unwrap()..offsets[i + 1].to_usize().unwrap())
-                .for_each(|jj| new_nnz += minor_idx_count[indices[jj].to_usize().unwrap()]);
-            Iptr::from_usize(new_nnz).unwrap()
+            (offsets[i] as usize..offsets[i + 1] as usize)
+                .for_each(|jj| new_nnz += minor_idx_count[indices[jj].index_unchecked()]);
+            new_nnz as u64
         }))
         .collect();
 
@@ -167,7 +164,7 @@ where
     let col_order: Vec<Ix> = minor_idx
         .enumerate()
         .sorted_by_key(|(_, k)| *k)
-        .map(|(j, _)| Ix::from_usize(j).unwrap())
+        .map(|(j, _)| Ix::from_usize(j))
         .collect();
 
     // Cumsum in-place to calculate the new index of each original index, assuming
@@ -177,7 +174,7 @@ where
     (1..len_minor).for_each(|j| minor_idx_count[j] += minor_idx_count[j - 1]);
 
     // populates indices/data entries for selected columns.
-    let mut new_indices = vec![Ix::zero(); new_nnz];
+    let mut new_indices = vec![Ix::from_usize(0); new_nnz];
     let mut new_values: Vec<T> = Vec::with_capacity(new_nnz);
     let mut n = 0;
 
@@ -185,8 +182,8 @@ where
     major_idx.for_each(|i| {
         let new_start = n;
         // iterate over the columns indices of the current row from the original matrix
-        (offsets[i].to_usize().unwrap()..offsets[i + 1].to_usize().unwrap()).for_each(|jj| {
-            let j = indices[jj].to_usize().unwrap(); // column index
+        (offsets[i] as usize..offsets[i + 1] as usize).for_each(|jj| {
+            let j = indices[jj].index_unchecked(); // column index
             let v = &data[jj]; // value
 
             // we need to compute the new indices for the current row
@@ -195,7 +192,7 @@ where
             (prev_offset..idx_offset).for_each(|k| {
                 // Note we use col_order[k] to get the permutation of the k-th sorted index.
                 // We later use sort this permutation to get the correct order of minor indices.
-                new_indices[n] = col_order[k].clone();
+                new_indices[n] = col_order[k];
                 new_values.push(v.clone());
                 n += 1;
             });
@@ -294,7 +291,7 @@ where
                 let indptr_u64 = super::sparse::vec_usize_to_u64(indptr);
                 let indices_u64 = super::sparse::vec_usize_to_u64(indices);
                 let csr =
-                    CsrNonCanonical::from_csr_data(nrows, ncols, indptr_u64, indices_u64, data);
+                    CsrNonCanonical::from_csr_data(nrows, ncols, indptr_u64, indices_u64, data)?;
                 Ok(csr.into())
             }
             _ => Err(anyhow!("cannot read csr matrix: {e:?}")),

@@ -166,7 +166,7 @@ pub(super) fn to_csr_noncanonical(ob: &Bound<'_, PyAny>) -> PyResult<DynCsrNonCa
 
     let csr = proc_py_numeric!(
         ty,
-        CsrNonCanonical::from_csr_data(shape.0, shape.1, indptr, indices, data_vec(&data)?),
+        CsrNonCanonical::from_csr_data(shape.0, shape.1, indptr, indices, data_vec(&data)?)?,
         CsrNonCanonical
     );
     Ok(csr)

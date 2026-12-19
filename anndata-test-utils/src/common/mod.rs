@@ -71,19 +71,39 @@ pub fn anndata_strat<B: Backend, P: AsRef<Path> + Clone>(
             adata.set_obs_names(obs_names).unwrap();
             adata.set_var_names(var_names).unwrap();
             obsm.into_iter().enumerate().for_each(|(i, arr)| {
-                adata.obsm().add(&format!("varm_{i}"), arr).unwrap();
+                adata
+                    .obsm()
+                    .unwrap()
+                    .add(&format!("varm_{i}"), arr)
+                    .unwrap();
             });
             obsp.into_iter().enumerate().for_each(|(i, arr)| {
-                adata.obsp().add(&format!("obsp_{i}"), arr).unwrap();
+                adata
+                    .obsp()
+                    .unwrap()
+                    .add(&format!("obsp_{i}"), arr)
+                    .unwrap();
             });
             varm.into_iter().enumerate().for_each(|(i, arr)| {
-                adata.varm().add(&format!("varm_{i}"), arr).unwrap();
+                adata
+                    .varm()
+                    .unwrap()
+                    .add(&format!("varm_{i}"), arr)
+                    .unwrap();
             });
             varp.into_iter().enumerate().for_each(|(i, arr)| {
-                adata.varp().add(&format!("varp_{i}"), arr).unwrap();
+                adata
+                    .varp()
+                    .unwrap()
+                    .add(&format!("varp_{i}"), arr)
+                    .unwrap();
             });
             layers.into_iter().enumerate().for_each(|(i, arr)| {
-                adata.layers().add(&format!("layer_{i}"), arr).unwrap();
+                adata
+                    .layers()
+                    .unwrap()
+                    .add(&format!("layer_{i}"), arr)
+                    .unwrap();
             });
             adata
         },
@@ -331,10 +351,19 @@ pub fn anndata_eq<B1: Backend, B2: Backend>(
     adata1: &AnnData<B1>,
     adata2: &AnnData<B2>,
 ) -> Result<bool> {
-    let is_equal = adata1.n_obs() == adata2.n_obs()
-        && adata1.n_vars() == adata2.n_vars()
-        && adata1.obs_names() == adata2.obs_names()
-        && adata1.var_names() == adata2.var_names()
+    macro_rules! collection_eq {
+        ($f:ident, $t:ty) => {{
+            let (a, b) = (adata1.$f()?, adata2.$f()?);
+            a.keys()?
+                .iter()
+                .map(|k| anyhow::Ok(a.get_item::<$t>(k)? == b.get_item::<$t>(k)?))
+                .process_results(|mut it| it.all(|eq| eq))?
+        }};
+    }
+    Ok(adata1.n_obs()? == adata2.n_obs()?
+        && adata1.n_vars()? == adata2.n_vars()?
+        && adata1.obs_names()? == adata2.obs_names()?
+        && adata1.var_names()? == adata2.var_names()?
         && {
             let a = adata1.read_obs()?;
             let b = adata2.read_obs()?;
@@ -345,27 +374,13 @@ pub fn anndata_eq<B1: Backend, B2: Backend>(
             let b = adata2.read_var()?;
             a == b || (a.height() == 0 && b.height() == 0)
         }
-        && adata1.x().get::<ArrayData>()? == adata2.x().get()?
-        && adata1.obsm().keys().iter().all(|k| {
-            adata1.obsm().get_item::<ArrayData>(k).unwrap() == adata2.obsm().get_item(k).unwrap()
-        })
-        && adata1.obsp().keys().iter().all(|k| {
-            adata1.obsp().get_item::<ArrayData>(k).unwrap() == adata2.obsp().get_item(k).unwrap()
-        })
-        && adata1.varm().keys().iter().all(|k| {
-            adata1.varm().get_item::<ArrayData>(k).unwrap() == adata2.varm().get_item(k).unwrap()
-        })
-        && adata1.varp().keys().iter().all(|k| {
-            adata1.varp().get_item::<ArrayData>(k).unwrap() == adata2.varp().get_item(k).unwrap()
-        })
-        && adata1.uns().keys().iter().all(|k| {
-            adata1.uns().get_item::<Data>(k).unwrap() == adata2.uns().get_item(k).unwrap()
-        })
-        && adata1.layers().keys().iter().all(|k| {
-            adata1.layers().get_item::<ArrayData>(k).unwrap()
-                == adata2.layers().get_item(k).unwrap()
-        });
-    Ok(is_equal)
+        && adata1.x()?.read::<ArrayData>()? == adata2.x()?.read()?
+        && collection_eq!(obsm, ArrayData)
+        && collection_eq!(obsp, ArrayData)
+        && collection_eq!(varm, ArrayData)
+        && collection_eq!(varp, ArrayData)
+        && collection_eq!(uns, Data)
+        && collection_eq!(layers, ArrayData))
 }
 
 //-----------------------------------------------------------------------------
@@ -459,6 +474,7 @@ pub fn array_chunks(
     let nrow = arr.shape()[0];
     Box::new((0..nrow).step_by(chunk_size).map(move |i| {
         let j = (i + chunk_size).min(nrow);
-        arr.select(&[SelectInfoElem::from(i..j), SelectInfoElem::full()])
+        arr.try_select(&[SelectInfoElem::from(i..j), SelectInfoElem::full()])
+            .unwrap()
     }))
 }
