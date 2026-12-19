@@ -9,7 +9,7 @@ use crate::{
         Axis, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem, StackedAxisArrays,
         StackedDataFrame,
     },
-    data::{ArrayData, Data, SelectInfoElem},
+    data::*,
     traits::{AnnDataOp, ElemCollectionOp},
 };
 
@@ -233,7 +233,7 @@ impl<B: Backend> AnnDataSet<B> {
             n_vars,
             x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
-            obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
+            obsm: StackedAxisArrays::new(Axis::Row, &obsm)?,
         };
 
         Ok(Self {
@@ -472,7 +472,7 @@ impl<B: Backend> StackedAnnData<B> {
             n_vars,
             x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
-            obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
+            obsm: StackedAxisArrays::new(Axis::Row, &obsm)?,
         })
     }
 

@@ -19,6 +19,7 @@ pub struct Shape(SmallVec<[usize; 3]>);
 
 impl Shape {
     /// Returns the number of dimensions in the shape.
+    #[must_use]
     pub fn ndim(&self) -> usize {
         self.0.len()
     }
@@ -26,17 +27,19 @@ impl Shape {
 
 impl From<Shape> for Value {
     fn from(val: Shape) -> Self {
-        Value::Array(val.0.into_iter().map(|x| x.into()).collect())
+        Value::Array(val.0.into_iter().map(Into::into).collect())
     }
 }
 
 impl std::fmt::Display for Shape {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            self.0.as_slice().iter().map(|x| x.to_string()).join(" x ")
-        )
+        let joined = self
+            .0
+            .as_slice()
+            .iter()
+            .map(ToString::to_string)
+            .join(" x ");
+        write!(f, "{joined}")
     }
 }
 
@@ -158,6 +161,7 @@ impl SelectInfo {
     ///
     /// # Returns
     /// `SelectInfo` with `n` full slices.
+    #[must_use]
     pub fn full_slice(n: usize) -> Self {
         Self(vec![SelectInfoElem::Slice(SLICE_FULL); n])
     }
@@ -307,18 +311,22 @@ impl SelectInfoElem {
         }
     }
 
+    #[must_use]
     pub fn is_index(&self) -> bool {
         matches!(self, SelectInfoElem::Index(_))
     }
 
+    #[must_use]
     pub fn is_slice(&self) -> bool {
         matches!(self, SelectInfoElem::Slice(_))
     }
 
+    #[must_use]
     pub fn empty() -> Self {
         SelectInfoElem::Index(Vec::new())
     }
 
+    #[must_use]
     pub fn full() -> Self {
         SelectInfoElem::Slice(Slice {
             start: 0,
@@ -338,6 +346,7 @@ impl SelectInfoElem {
         slice
     }
 
+    #[must_use]
     pub fn is_full(&self) -> bool {
         matches!(
             self,
@@ -376,7 +385,7 @@ impl<'a> AsRef<[SelectInfoElemBounds<'a>]> for SelectInfoBounds<'a> {
     }
 }
 
-impl<'a> TryInto<SliceInfo<Vec<SliceInfoElem>, IxDyn, IxDyn>> for SelectInfoBounds<'a> {
+impl TryInto<SliceInfo<Vec<SliceInfoElem>, IxDyn, IxDyn>> for SelectInfoBounds<'_> {
     type Error = anyhow::Error;
 
     /// Attempts to convert `SelectInfoBounds` into a `SliceInfo`, retaining the bounded selection elements.
@@ -386,7 +395,7 @@ impl<'a> TryInto<SliceInfo<Vec<SliceInfoElem>, IxDyn, IxDyn>> for SelectInfoBoun
             .into_iter()
             .map(|e| match e {
                 SelectInfoElemBounds::Slice(s) => Ok(s.into()),
-                _ => bail!("Cannot convert SelectInfo to SliceInfo"),
+                SelectInfoElemBounds::Index(_) => bail!("Cannot convert SelectInfo to SliceInfo"),
             })
             .collect();
         let slice = SliceInfo::try_from(elems?)?;
@@ -438,21 +447,25 @@ impl<'a> SelectInfoBounds<'a> {
     }
 
     /// Returns the input shape.
+    #[must_use]
     pub fn in_shape(&self) -> Shape {
         self.input_shape.clone()
     }
 
     /// Calculates and returns the output shape based on the selection bounds.
+    #[must_use]
     pub fn out_shape(&self) -> Shape {
         Shape::from(self.select.iter().map(|x| x.len()).collect::<Vec<_>>())
     }
 
     /// Returns the total number of elements in the output shape.
+    #[must_use]
     pub fn out_size(&self) -> usize {
         self.out_shape().as_ref().iter().product()
     }
 
     /// Returns the number of dimensions in the selection.
+    #[must_use]
     pub fn ndim(&self) -> usize {
         self.select.len()
     }
@@ -478,6 +491,7 @@ impl<'a> SelectInfoBounds<'a> {
     ///
     /// # Returns
     /// An optional `Array2` of indices if conversion is possible.
+    #[must_use]
     pub fn try_into_indices(&self) -> Option<Array2<usize>> {
         if self
             .select
@@ -540,6 +554,7 @@ impl<'a> SelectInfoElemBounds<'a> {
     }
 
     /// Returns the length of the selection element.
+    #[must_use]
     pub fn len(&self) -> usize {
         match self {
             Self::Index(idx) => idx.len(),
@@ -548,11 +563,13 @@ impl<'a> SelectInfoElemBounds<'a> {
     }
 
     /// Returns whether the selection element is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// Retrieves the index at the specified position.
+    #[must_use]
     pub fn index(&self, i: usize) -> usize {
         match self {
             Self::Index(idx) => idx[i],
@@ -563,6 +580,7 @@ impl<'a> SelectInfoElemBounds<'a> {
     /// Checks whether the selected indices are strictly increasing.
     ///
     /// Callers use this to skip re-sorting output that is already ordered.
+    #[must_use]
     pub fn is_monotonic(&self) -> bool {
         match self {
             Self::Index(idx) => idx.windows(2).all(|w| w[0] < w[1]),
@@ -571,6 +589,7 @@ impl<'a> SelectInfoElemBounds<'a> {
     }
 
     /// Checks if the selection element represents a full slice of the axis.
+    #[must_use]
     pub fn is_full(&self, bound: usize) -> bool {
         match self {
             Self::Slice(slice) => slice.start == 0 && slice.end == bound && slice.step == 1,
@@ -581,11 +600,13 @@ impl<'a> SelectInfoElemBounds<'a> {
     }
 
     /// Converts the selection element into a vector of indices.
+    #[must_use]
     pub fn to_vec(&self) -> Vec<usize> {
         self.iter().collect()
     }
 
     /// Returns an iterator over the indices represented by the selection element.
+    #[must_use]
     pub fn iter(&self) -> Box<dyn ExactSizeIterator<Item = usize> + 'a> {
         match self {
             Self::Index(idx) => Box::new(idx.iter().copied()),
@@ -665,8 +686,10 @@ pub const SLICE_FULL: Slice = Slice {
 ///
 /// Example:
 ///
-/// (unique_idx, mapping) = unique_indices_sorted(ori_idx, upper_bound)
+/// ```
+/// let (unique_idx, mapping) = unique_indices_sorted(ori_idx, upper_bound);
 /// assert_eq!(ori_idx, mapping.iter().map(|x| unique_idx[*x]).collect::<Vec<usize>>())
+/// ```
 fn _unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>, Vec<usize>) {
     let mut mask = vec![upper_bound; upper_bound];
     // Set the mask for the present indices
@@ -701,20 +724,20 @@ fn _unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>,
 ///
 /// # Example
 ///
-/// # Negative *step*
+/// # Negative `step`
 ///
-/// The behavior of negative *step* arguments is most easily understood with
+/// The behavior of negative `step` arguments is most easily understood with
 /// slicing as a two-step process:
 ///
 /// 1. First, perform a slice with *range*.
 ///
-/// 2. If *step* is positive, start with the front of the slice; if *step* is
-///    negative, start with the back of the slice. Then, add *step* until
+/// 2. If `step` is positive, start with the front of the slice; if `step` is
+///    negative, start with the back of the slice. Then, add `step` until
 ///    reaching the other end of the slice (inclusive).
 ///
-/// An equivalent way to think about step 2 is, "If *step* is negative, reverse
+/// An equivalent way to think about step 2 is, "If `step` is negative, reverse
 /// the slice. Start at the front of the (possibly reversed) slice, and add
-/// *step.abs()* until reaching the back of the slice (inclusive)."
+/// `step.abs()` until reaching the back of the slice (inclusive)."
 ///
 /// For example,
 ///

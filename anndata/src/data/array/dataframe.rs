@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::backend::{AttributeOp, Backend, DataContainer, DatasetOp, GroupOp, ScalarType};
+use crate::backend::{
+    AttributeOp, Backend, BackendData, DataContainer, DatasetOp, GroupOp, ScalarType,
+};
 use crate::data::array::{
     CategoricalArray, DynArray,
     slice::{SelectInfoElem, Shape},
@@ -14,10 +16,10 @@ use itertools::Itertools;
 use log::warn;
 use ndarray::{Array1, Ix1};
 use polars::chunked_array::ChunkedArray;
-use polars::datatypes::DataType;
+use polars::datatypes::{DataType, PlSmallStr};
 use polars::prelude::{Column, DataFrame, Series};
 
-use super::{BackendData, SelectInfoBounds};
+use super::SelectInfoBounds;
 
 impl Element for DataFrame {
     fn data_type(&self) -> crate::backend::DataType {
@@ -30,7 +32,7 @@ impl Element for DataFrame {
         let columns: Vec<String> = self
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         metadata.insert("column-order".to_string(), columns.into());
 
@@ -211,6 +213,7 @@ impl std::cmp::PartialEq for DataFrameIndex {
 }
 
 impl DataFrameIndex {
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             index_name: "index".to_string(),
@@ -218,18 +221,22 @@ impl DataFrameIndex {
         }
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.index.len()
     }
 
+    #[must_use]
     pub fn get_index(&self, k: &str) -> Option<usize> {
         self.index.get_index(k)
     }
 
+    #[must_use]
     pub fn into_vec(self) -> Vec<String> {
         self.index.into_vec()
     }
@@ -392,7 +399,7 @@ fn write_column<B: Backend, G: GroupOp<B>>(
             let series = series.str()?;
             if let Some(str_vec) = series
                 .iter()
-                .map(|x| x.map(|s| s.to_string()))
+                .map(|x| x.map(ToString::to_string))
                 .collect::<Option<Vec<_>>>()
             {
                 Array1::from(str_vec).write(location, name)

@@ -113,10 +113,6 @@ pub(crate) fn copy_axis_arrays(
 ///     If `'r+'`, the file is opened in read/write mode.
 ///     If `None`, the `AnnData` object is read into memory.
 /// backend: Literal['hdf5']
-///
-/// # Errors
-///
-/// Returns an error if the file cannot be opened with the given mode or backend, or `anndata` fails to read it into memory.
 #[pyfunction]
 #[pyo3(
     signature = (filename, backed="r+", backend=None),
@@ -174,11 +170,7 @@ pub fn read<'py>(
 ///
 /// See Also
 /// --------
-/// `AnnDataSet`
-///
-/// # Errors
-///
-/// Returns an error if the join type or backend is unknown or unsupported, an input is closed or cannot be read, or concatenation fails.
+/// AnnDataSet
 #[pyfunction]
 #[pyo3(
     signature = (adatas, *, join="inner", label=None, keys=None, file=None, backend=None),
@@ -261,11 +253,11 @@ pub fn concat<'py>(
 /// Parameters
 /// ----------
 ///
-/// `mtx_file`
+/// mtx_file
 ///     File name of the input matrix market file.
-/// `obs_names`
+/// obs_names
 ///     File that stores the observation names.
-/// `var_names`
+/// var_names
 ///     File that stores the variable names.
 /// file
 ///     File name of the output ".h5ad" file.
@@ -274,10 +266,6 @@ pub fn concat<'py>(
 /// sorted
 ///     If true, the input matrix is assumed to be sorted by rows.
 ///     Sorted input matrix can be read faster.
-///
-/// # Errors
-///
-/// Returns an error if the matrix market or names files cannot be read, the backend is not supported, or writing the output fails.
 #[pyfunction]
 #[pyo3(
     signature = (mtx_file, *, obs_names=None, var_names=None, file=None, backend=None, sorted=false),
@@ -328,7 +316,7 @@ pub fn read_mtx<'py>(
 /// ----------
 /// filename: Path
 ///     File name.
-/// `adata_files_update`: Mapping[str, Path] | Path | None
+/// adata_files_update: Mapping[str, Path] | Path | None
 ///     `AnnDataSet` internally stores links to component anndata files.
 ///     You can find this information in `.uns['AnnDataSet']`.
 ///     These links may be invalid if the anndata files are moved to a different location.
@@ -343,10 +331,6 @@ pub fn read_mtx<'py>(
 /// Returns
 /// -------
 /// AnnDataSet
-///
-/// # Errors
-///
-/// Returns an error if the mode or backend is unknown or unsupported, or the file cannot be opened as an `AnnDataSet`.
 #[pyfunction]
 #[pyo3(
     signature = (filename, *, adata_files_update=None, mode="r+", backend=None),

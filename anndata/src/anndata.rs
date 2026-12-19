@@ -10,7 +10,7 @@ use crate::{
     container::{
         ArrayElem, AxisArrays, DataFrameElem, Dim, ElemCollection, InnerDataFrameElem, Slot,
     },
-    data::{ArrayData, Data, SelectInfoElem, SelectInfoElemBounds, Selectable},
+    data::*,
     traits::AnnDataOp,
 };
 
@@ -242,7 +242,7 @@ impl<B: Backend> AnnData<B> {
         })
     }
 
-    /// Write the AnnData object to a new file.
+    /// Write the `AnnData` object to a new file.
     ///
     /// # Arguments
     ///

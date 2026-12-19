@@ -56,6 +56,7 @@ impl MMReader {
         Ok(self)
     }
 
+    #[must_use]
     pub fn is_sorted(mut self) -> Self {
         self.sorted = true;
         self

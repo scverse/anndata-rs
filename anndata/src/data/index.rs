@@ -32,22 +32,25 @@ impl std::cmp::PartialEq for Index {
 }
 
 impl Index {
+    #[must_use]
     pub fn empty() -> Self {
         Index::List(List::empty())
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    #[must_use]
     pub fn contain_duplicates(&self) -> bool {
         match self {
-            Index::Intervals(_) => false,
             Index::List(list) => list.items.len() != list.index_map.len(),
-            Index::Range(_) => false,
+            Index::Intervals(_) | Index::Range(_) => false,
         }
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         match self {
             Index::Intervals(map) => map.len(),
@@ -56,6 +59,7 @@ impl Index {
         }
     }
 
+    #[must_use]
     pub fn get_index(&self, key: &str) -> Option<usize> {
         match self {
             Index::Intervals(map) => {
@@ -94,6 +98,7 @@ impl Index {
         })
     }
 
+    #[must_use]
     pub fn into_vec(self) -> Vec<String> {
         if let Index::List(list) = self {
             list.items
@@ -105,8 +110,8 @@ impl Index {
     fn slice(&self, start: usize, end: usize) -> Self {
         match self {
             Index::Intervals(intervals) => {
-                let (o1, i1) = intervals.accum_length.ix(&start);
-                let (o2, i2) = intervals.accum_length.ix(&(end - 1));
+                let (o1, i1) = intervals.accum_length.ix(start);
+                let (o2, i2) = intervals.accum_length.ix(end - 1);
                 if o1 == o2 {
                     let (k, interval) = intervals
                         .intervals
@@ -215,16 +220,19 @@ impl Deref for NamedIntervals {
 }
 
 impl NamedIntervals {
+    #[must_use]
     pub fn get_index(&self, name: &str, interval: (usize, usize)) -> Option<usize> {
         self.intervals
             .get_full(name)
             .and_then(|(i, _, v)| v.get_index(interval).map(|x| x + self.accum_length.0[i]))
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.accum_length.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.accum_length.is_empty()
     }
@@ -257,6 +265,7 @@ pub struct Interval {
 }
 
 impl Interval {
+    #[must_use]
     pub fn get_index(&self, interval: (usize, usize)) -> Option<usize> {
         if interval.0 >= self.start && interval.1 <= self.end {
             let (d, m) = num::integer::div_rem(interval.0 - self.start, self.step);
@@ -272,10 +281,12 @@ impl Interval {
         }
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         num::integer::div_ceil(self.end - self.start, self.step)
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -320,6 +331,7 @@ impl std::cmp::PartialEq for List<String> {
 }
 
 impl<K: Hash + Eq> List<K> {
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             items: vec![],
@@ -346,6 +358,7 @@ impl VecVecIndex {
     ///
     /// # Example
     ///
+    /// ```
     /// let vec_of_vec = vec![vec![0, 1, 2], vec![3, 4], vec![5, 6]];
     /// let flatten_view = vec![0, 1, 2, 3, 4, 5, 6];
     /// let index = VecVecIndex::new(vec_of_vec);
@@ -356,7 +369,8 @@ impl VecVecIndex {
     /// assert_eq!(index.ix(4), (1, 1));
     /// assert_eq!(index.ix(5), (2, 0));
     /// assert_eq!(index.ix(6), (2, 1));
-    pub fn ix(&self, i: &usize) -> (usize, usize) {
+    /// ```
+    pub fn ix(&self, i: usize) -> (usize, usize) {
         let j = self.outer_ix(i);
         (j, i - self.0[j])
     }
@@ -367,8 +381,8 @@ impl VecVecIndex {
     }
 
     /// Find the outer index for a given index corresponding to the flattened view.
-    pub fn outer_ix(&self, i: &usize) -> usize {
-        match self.0.binary_search(i) {
+    pub fn outer_ix(&self, i: usize) -> usize {
+        match self.0.binary_search(&i) {
             Ok(i_) => i_,
             Err(i_) => i_ - 1,
         }
@@ -376,8 +390,8 @@ impl VecVecIndex {
 
     pub fn split_slice(&self, slice: &Slice) -> HashMap<usize, SelectInfoElem> {
         let bounded = SliceBounds::new(slice, self.len());
-        let (outer_start, inner_start) = self.ix(&bounded.start);
-        let (outer_end, inner_end) = self.ix(&bounded.end);
+        let (outer_start, inner_start) = self.ix(bounded.start);
+        let (outer_end, inner_end) = self.ix(bounded.end);
         let mut res = HashMap::new();
         if outer_start == outer_end {
             res.insert(
@@ -429,7 +443,7 @@ impl VecVecIndex {
     ) -> (HashMap<usize, SelectInfoElem>, Option<Vec<usize>>) {
         let (new_indices, orders): (HashMap<usize, SelectInfoElem>, Vec<_>) = indices
             .iter()
-            .map(|x| self.ix(x))
+            .map(|x| self.ix(*x))
             .enumerate()
             .sorted_by_key(|(_, (x, _))| *x)
             .chunk_by(|(_, (x, _))| *x)

@@ -10,8 +10,10 @@ use itertools::Itertools;
 use num::integer::div_rem;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use polars::{
+    datatypes::PlSmallStr,
     frame::DataFrame,
-    prelude::{Column, IntoColumn, IntoLazy, UnionArgs, concat},
+    lazy::frame::IntoLazy,
+    prelude::{Column, IntoColumn, UnionArgs, concat},
 };
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use smallvec::SmallVec;
@@ -55,6 +57,7 @@ impl<T> Slot<T> {
         Slot(Arc::new(Mutex::new(None)))
     }
 
+    #[must_use]
     pub fn is_none(&self) -> bool {
         self.0.lock().is_none()
     }
@@ -80,6 +83,7 @@ impl<T> Slot<T> {
     }
 
     /// Extract the data from the slot. The slot becomes empty after this operation.
+    #[must_use]
     pub fn extract(&self) -> Option<T> {
         self.0.lock().deref_mut().take()
     }
@@ -93,7 +97,7 @@ impl<T> Slot<T> {
     pub fn swap(&self, other: &Self) {
         let mut self_lock = self.0.lock();
         let mut other_lock = other.0.lock();
-        std::mem::swap(self_lock.deref_mut(), other_lock.deref_mut());
+        std::mem::swap(&mut *self_lock, &mut *other_lock);
     }
 }
 
@@ -131,7 +135,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         let column_names = df
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         Ok(Self {
             element: None,
@@ -253,7 +257,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.column_names = data
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         if self.element.is_some() {
             self.element = Some(data);
@@ -261,7 +265,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Ok(())
     }
 
-    /// inplace subsetting the DataFrameElem.
+    /// inplace subsetting the `DataFrameElem`.
     ///
     /// # Errors
     ///
@@ -281,7 +285,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.save(df)
     }
 
-    /// Inplace subsetting along one axis of the DataFrameElem.
+    /// Inplace subsetting along one axis of the `DataFrameElem`.
     ///
     /// # Errors
     ///
@@ -375,15 +379,14 @@ impl<B: Backend> InnerElem<B> {
     }
 
     pub fn data(&mut self) -> Result<Data> {
-        match self.element.as_ref() {
-            Some(data) => Ok(data.clone()),
-            None => {
-                let data = Data::read(&self.container)?;
-                if self.cache_enabled {
-                    self.element = Some(data.clone());
-                }
-                Ok(data)
+        if let Some(data) = self.element.as_ref() {
+            Ok(data.clone())
+        } else {
+            let data = Data::read(&self.container)?;
+            if self.cache_enabled {
+                self.element = Some(data.clone());
             }
+            Ok(data)
         }
     }
 
@@ -475,15 +478,14 @@ impl<B: Backend> InnerArrayElem<B> {
     }
 
     pub fn data(&mut self) -> Result<ArrayData> {
-        match self.element.as_ref() {
-            Some(data) => Ok(data.clone()),
-            None => {
-                let data = ArrayData::read(&self.container)?;
-                if self.cache_enabled {
-                    self.element = Some(data.clone());
-                }
-                Ok(data)
+        if let Some(data) = self.element.as_ref() {
+            Ok(data.clone())
+        } else {
+            let data = ArrayData::read(&self.container)?;
+            if self.cache_enabled {
+                self.element = Some(data.clone());
             }
+            Ok(data)
         }
     }
 
@@ -647,14 +649,17 @@ impl<B: Backend> std::fmt::Display for StackedDataFrame<B> {
 }
 
 impl<B: Backend> StackedDataFrame<B> {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.elems.iter().all(|x| x.is_none())
+        self.elems.iter().all(Slot::is_none)
     }
 
+    #[must_use]
     pub fn width(&self) -> usize {
         self.column_names.len()
     }
 
+    #[must_use]
     pub fn height(&self) -> usize {
         self.index.len()
     }
@@ -684,7 +689,7 @@ impl<B: Backend> StackedDataFrame<B> {
                 .reduce(|shared_keys, next_keys| {
                     shared_keys
                         .intersection(&next_keys)
-                        .map(|x| x.to_owned())
+                        .map(ToOwned::to_owned)
                         .collect()
                 })
                 .unwrap_or(IndexSet::new());
@@ -698,6 +703,7 @@ impl<B: Backend> StackedDataFrame<B> {
         }
     }
 
+    #[must_use]
     pub fn get_column_names(&self) -> &IndexSet<String> {
         &self.column_names
     }
@@ -729,14 +735,14 @@ impl<B: Backend> StackedDataFrame<B> {
             .elems
             .iter()
             .enumerate()
-            .flat_map(|(i, el)| {
+            .filter_map(|(i, el)| {
                 indices.get(&i).and_then(|idx| {
                     let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                        .chain(selection[1..].iter().map(|x| x.as_ref()))
+                        .chain(selection[1..].iter().map(AsRef::as_ref))
                         .collect();
                     el.lock()
                         .as_mut()
-                        .map(|x| x.select(select.as_slice()).map(|x| x.lazy()))
+                        .map(|x| x.select(select.as_slice()).map(IntoLazy::lazy))
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -890,7 +896,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
             .enumerate()
             .map(|(i, el)| {
                 let select: SmallVec<[_; 3]> = std::iter::once(indices.get(&i).unwrap_or(&empty))
-                    .chain(rest.iter().map(|x| x.as_ref()))
+                    .chain(rest.iter().map(AsRef::as_ref))
                     .collect();
                 el.inner()?.select(select.as_slice())
             })
@@ -912,7 +918,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
             .flat_map(|(i, el)| {
                 indices.get(&i).map(|idx| {
                     let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                        .chain(rest.iter().map(|x| x.as_ref()))
+                        .chain(rest.iter().map(AsRef::as_ref))
                         .collect();
                     el.inner()?.select(select.as_slice())
                 })
@@ -923,7 +929,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
 
     /// Activate the cache for all elements.
     pub fn enable_cache(&self) {
-        for el in self.elems.iter() {
+        for el in &self.elems {
             if let Some(x) = el.lock().as_mut() {
                 x.enable_cache();
             }
@@ -932,7 +938,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
 
     /// Deactivate the cache for all elements.
     pub fn disable_cache(&self) {
-        for el in self.elems.iter() {
+        for el in &self.elems {
             if let Some(x) = el.lock().as_mut() {
                 x.disable_cache();
             }
@@ -1145,7 +1151,7 @@ where
     <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
     fn len(&self) -> usize {
-        self.arrays.iter().map(|x| x.len()).sum()
+        self.arrays.iter().map(ExactSizeIterator::len).sum()
     }
 }
 

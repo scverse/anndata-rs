@@ -15,7 +15,7 @@ use polars::prelude::DataFrame;
 use smallvec::SmallVec;
 use std::ops::Deref;
 
-/// Trait defining operations on an AnnData container.
+/// Trait defining operations on an `AnnData` container.
 pub trait AnnDataOp {
     type X: ArrayElemOp;
     type AxisArraysRef<'a>: AxisArraysOp
@@ -337,15 +337,15 @@ pub trait AnnDataOp {
     /// Returns an error if the backend fails to delete the layers.
     fn del_layers(&self) -> Result<()>;
 
-    /// Split the AnnDataSet object into multiple AnnData objects based on grouping keys.
+    /// Split the `AnnDataSet` object into multiple `AnnData` objects based on grouping keys.
     /// The length of the grouping keys must match the number of observations.
     ///
     /// # Arguments:
-    /// * `keys` - A slice of grouping keys. If key is None, the corresponding observation will not be included in any split AnnData.
-    /// * `out_dir` - The output directory to save the split AnnData files.
+    /// * `keys` - A slice of grouping keys. If key is None, the corresponding observation will not be included in any split `AnnData`.
+    /// * `out_dir` - The output directory to save the split `AnnData` files.
     ///
     /// # Returns:
-    /// A HashMap mapping each unique key to its corresponding AnnData object.
+    /// A `HashMap` mapping each unique key to its corresponding `AnnData` object.
     ///
     /// # Errors
     ///
@@ -1274,7 +1274,7 @@ pub trait AxisArraysOp {
         Ok(self.elems()?.map(|(k, _)| k).collect())
     }
 
-    /// Gets an ArrayElem object by key, without reading the data.
+    /// Gets an `ArrayElem` object by key, without reading the data.
     /// Override if the collection can look keys up directly.
     ///
     /// # Errors

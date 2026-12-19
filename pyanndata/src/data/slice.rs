@@ -35,7 +35,7 @@ pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectIn
 ///   start, stop, and step values.
 /// - **None**: Represents a full selection (equivalent to `:`).
 /// - **`PyInt`**: Extracts a single integer index.
-/// - **Boolean `NumPy` array**: Validates the array has dtype `bool` and matches the
+/// - **Boolean NumPy array**: Validates the array has dtype `bool` and matches the
 ///   expected length, then converts to indices via `boolean_mask_to_indices`.
 /// - **Iterable of booleans**: Attempts to extract as a Python iterable of booleans.
 ///   If successful and length matches, converts to indices. If length is 0, returns

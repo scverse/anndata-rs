@@ -381,7 +381,7 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
     {
         let mut iter = iter.peekable();
         // An empty iterator writes an empty CSR matrix.
-        let is_csr = iter.peek().is_none_or(|m| m.is_csr());
+        let is_csr = iter.peek().is_none_or(sprs::CsMatBase::is_csr);
         let mut writer = CompressedWriter::new(location, name, is_csr)?;
         for mat in iter {
             if mat.is_csr() != is_csr {

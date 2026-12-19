@@ -21,18 +21,18 @@ pub enum JoinType {
     Outer,
 }
 
-/// Concatenate multiple AnnData objects into one.
+/// Concatenate multiple `AnnData` objects into one.
 ///
-/// This function concatenates multiple AnnData objects along the observation axis (`obs`),
+/// This function concatenates multiple `AnnData` objects along the observation axis (`obs`),
 /// aligning the variable axis (`var`) according to the specified join type (inner or outer).
 /// It also concatenates associated data structures such as `obsm`, `obsp`, `layers`, and shared `uns` elements.
 ///
 /// # Arguments
-/// - `adatas`: A non-empty slice of AnnData objects to concatenate.
+/// - `adatas`: A non-empty slice of `AnnData` objects to concatenate.
 /// - `join`: The type of join to perform on the variables (`var`).
 /// - `label`: An optional label for the keys column in `obs`.
-/// - `keys`: An optional slice of keys to label each AnnData object in `obs`.
-/// - `out`: The output AnnData object to store the concatenated result.
+/// - `keys`: An optional slice of keys to label each `AnnData` object in `obs`.
+/// - `out`: The output `AnnData` object to store the concatenated result.
 ///
 /// # Errors
 ///
@@ -89,12 +89,12 @@ where
     {
         let obs_names = adatas
             .iter()
-            .map(|adata| adata.obs_names())
+            .map(AnnDataOp::obs_names)
             .flatten_ok()
             .try_collect()?;
         out.set_obs_names(obs_names)?;
 
-        let mut dfs: Vec<DataFrame> = adatas.iter().map(|adata| adata.read_obs()).try_collect()?;
+        let mut dfs: Vec<DataFrame> = adatas.iter().map(AnnDataOp::read_obs).try_collect()?;
         if let Some(keys) = keys {
             for (df, key) in dfs.iter_mut().zip_eq(keys.iter()) {
                 let s = Series::new(
@@ -104,12 +104,12 @@ where
                 df.insert_column(0, s.into())?;
             }
         }
-        let dfs = dfs.into_iter().map(|df| df.lazy()).collect::<Vec<_>>();
+        let dfs = dfs.into_iter().map(IntoLazy::lazy).collect::<Vec<_>>();
         let mut args = polars::prelude::UnionArgs::default();
         match join {
             JoinType::Inner => args.diagonal = false,
             JoinType::Outer => args.diagonal = true,
-        };
+        }
         let df_obs = polars::prelude::concat(&dfs, args)?.collect()?;
         out.set_obs(df_obs)?;
     }
@@ -117,7 +117,7 @@ where
     // Concatenate X
     if adatas
         .iter()
-        .map(|adata| adata.x())
+        .map(AnnDataOp::x)
         .process_results(|mut xs| xs.any(|x| x.is_none()))?
     {
         warn!("Some AnnData objects have no X matrix. The concatenated X matrix will be None.");
@@ -140,10 +140,7 @@ where
     // Concatenate obsp block-diagonally: pairs from different objects stay empty
     {
         let common_keys = common_keys(adatas, |x| x.obsp()?.keys())?;
-        let n_obs_total: usize = adatas
-            .iter()
-            .map(|adata| adata.n_obs())
-            .sum::<Result<_>>()?;
+        let n_obs_total: usize = adatas.iter().map(AnnDataOp::n_obs).sum::<Result<_>>()?;
         for key in common_keys {
             let mut offset = 0;
             let blocks = adatas.iter().map(|adata| {
@@ -244,7 +241,7 @@ fn merge_df(this: &mut DataFrame, other: &DataFrame) -> Result<()> {
                 DataType::Categorical(_, _) => {
                     let mut builder: CategoricalChunkedBuilder<Categorical32Type> =
                         CategoricalChunkedBuilder::new(name.clone(), dtype.clone());
-                    for x in new_column.iter() {
+                    for x in &new_column {
                         if let Some(x) = x.get_str() {
                             builder.append_str(x)?;
                         } else {
@@ -271,36 +268,33 @@ fn align_series(
 ) -> Result<Column> {
     let name = series.name();
     let dtype = series.dtype();
-    let new_series = match dtype {
-        DataType::Categorical(_, _) => {
-            let mut builder: CategoricalChunkedBuilder<Categorical32Type> =
-                CategoricalChunkedBuilder::new(name.clone(), dtype.clone());
-            for key in new_row_names.iter() {
-                let item = row_names
-                    .get_index(key)
-                    .map(|i| series.get(i))
-                    .transpose()?;
-                if let Some(s) = item.as_ref().and_then(|x| x.get_str()) {
-                    builder.append_str(s)?;
-                } else {
-                    builder.append_null();
-                }
+    let new_series = if let DataType::Categorical(_, _) = dtype {
+        let mut builder: CategoricalChunkedBuilder<Categorical32Type> =
+            CategoricalChunkedBuilder::new(name.clone(), dtype.clone());
+        for key in new_row_names {
+            let item = row_names
+                .get_index(key)
+                .map(|i| series.get(i))
+                .transpose()?;
+            if let Some(s) = item.as_ref().and_then(|x| x.get_str()) {
+                builder.append_str(s)?;
+            } else {
+                builder.append_null();
             }
-            builder.finish().into_series()
         }
-        _ => {
-            let values: Result<Vec<_>> = new_row_names
-                .iter()
-                .map(|key| {
-                    if let Some(i) = row_names.get_index(key) {
-                        Ok(series.get(i)?)
-                    } else {
-                        Ok(AnyValue::Null)
-                    }
-                })
-                .collect();
-            Series::from_any_values_and_dtype(name.clone(), &values?, dtype, false)?
-        }
+        builder.finish().into_series()
+    } else {
+        let values: Result<Vec<_>> = new_row_names
+            .iter()
+            .map(|key| {
+                if let Some(i) = row_names.get_index(key) {
+                    Ok(series.get(i)?)
+                } else {
+                    Ok(AnyValue::Null)
+                }
+            })
+            .collect();
+        Series::from_any_values_and_dtype(name.clone(), &values?, dtype, false)?
     };
     Ok(new_series.into())
 }

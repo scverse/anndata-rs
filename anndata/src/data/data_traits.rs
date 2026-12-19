@@ -160,6 +160,7 @@ pub trait Indexable: HasShape {
 
 pub trait Selectable: HasShape {
     /// Selects `info`, which [`SelectInfoBounds::new`] checked against `self.shape()`.
+    #[must_use]
     fn select(&self, info: &SelectInfoBounds) -> Self;
 
     /// Checks `info` against `self.shape()`, then selects it.

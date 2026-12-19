@@ -18,7 +18,7 @@ use polars::series::Series;
 use std::collections::HashMap;
 use std::ops::Index;
 
-impl<'a, T: BackendData, D> Element for ArrayView<'a, T, D> {
+impl<T: BackendData, D> Element for ArrayView<'_, T, D> {
     fn metadata(&self) -> MetaData {
         let encoding_type = match T::DTYPE {
             ScalarType::String => "string-array",
@@ -32,7 +32,7 @@ impl<'a, T: BackendData, D> Element for ArrayView<'a, T, D> {
     }
 }
 
-impl<'a, T: BackendData, D: Dimension> Writable for ArrayView<'a, T, D> {
+impl<T: BackendData, D: Dimension> Writable for ArrayView<'_, T, D> {
     fn write<B: Backend, G: GroupOp<B>>(
         &self,
         location: &G,
@@ -45,7 +45,7 @@ impl<'a, T: BackendData, D: Dimension> Writable for ArrayView<'a, T, D> {
     }
 }
 
-impl<'a, T, D: Dimension> HasShape for ArrayView<'a, T, D> {
+impl<T, D: Dimension> HasShape for ArrayView<'_, T, D> {
     fn shape(&self) -> Shape {
         self.shape().to_vec().into()
     }
@@ -83,7 +83,7 @@ impl<T, D: Dimension> HasShape for Array<T, D> {
 
 impl<T: BackendData, D: Dimension> Indexable for Array<T, D> {
     fn get(&self, index: &[usize]) -> Option<DynScalar> {
-        self.view().into_dyn().get(index).map(|x| x.as_dyn())
+        self.view().into_dyn().get(index).map(BackendData::as_dyn)
     }
 }
 
@@ -95,13 +95,16 @@ impl<T: Clone, D: Dimension> Selectable for Array<T, D> {
             .iter()
             .map(|x| match x {
                 SelectInfoElemBounds::Slice(slice) => Some(SliceInfoElem::from(*slice)),
-                _ => None,
+                SelectInfoElemBounds::Index(_) => None,
             })
             .collect::<Option<Vec<_>>>();
         if let Some(slices) = slices {
             arr.slice(slices.as_slice()).into_owned()
         } else {
-            let new_shape = select.iter().map(|x| x.len()).collect::<Vec<_>>();
+            let new_shape = select
+                .iter()
+                .map(SelectInfoElemBounds::len)
+                .collect::<Vec<_>>();
             ArrayD::from_shape_fn(new_shape, |idx| {
                 let new_idx: Vec<_> = (0..idx.ndim()).map(|i| select[i].index(idx[i])).collect();
                 arr.index(new_idx.as_slice()).clone()
@@ -145,9 +148,9 @@ impl<T: BackendData, D: Dimension> ReadableArray for Array<T, D> {
 
 impl<T: BackendData, D: Dimension> WritableArray for Array<T, D> {}
 impl<T: BackendData, D: Dimension> WritableArray for &Array<T, D> {}
-impl<'a, T: BackendData, D: Dimension> WritableArray for ArrayView<'a, T, D> {}
+impl<T: BackendData, D: Dimension> WritableArray for ArrayView<'_, T, D> {}
 
-/// CategoricalArrays store discrete values.
+/// `CategoricalArrays` store discrete values.
 /// These arrays encode the values as small width integers (codes), which map to
 /// the original label set (categories). Each entry in the codes array is the
 /// zero-based index of the encoded value in the categories array.
@@ -186,14 +189,13 @@ impl<'a> FromIterator<Option<&'a str>> for CategoricalArray {
             .into_iter()
             .map(|x| {
                 let str = x?.to_string();
-                let idx = match str_to_id.get(&str) {
-                    Some(v) => *v,
-                    None => {
-                        let v = counter;
-                        str_to_id.insert(str, v);
-                        counter += 1;
-                        v
-                    }
+                let idx = if let Some(v) = str_to_id.get(&str) {
+                    *v
+                } else {
+                    let v = counter;
+                    str_to_id.insert(str, v);
+                    counter += 1;
+                    v
                 };
                 Some(idx)
             })

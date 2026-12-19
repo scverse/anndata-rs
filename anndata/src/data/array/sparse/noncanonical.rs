@@ -228,34 +228,42 @@ pub struct CsrNonCanonical<N, I = u64> {
 }
 
 impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
+    #[must_use]
     pub fn nrows(&self) -> usize {
         self.num_rows
     }
 
+    #[must_use]
     pub fn ncols(&self) -> usize {
         self.num_cols
     }
 
+    #[must_use]
     pub fn row_offsets(&self) -> &[u64] {
         &self.offsets
     }
 
+    #[must_use]
     pub fn col_indices(&self) -> &[I] {
         &self.indices
     }
 
+    #[must_use]
     pub fn values(&self) -> &[N] {
         &self.values
     }
 
+    #[must_use]
     pub fn csr_data(&self) -> (&[u64], &[I], &[N]) {
         (&self.offsets, &self.indices, &self.values)
     }
 
+    #[must_use]
     pub fn nnz(&self) -> usize {
         self.values.len()
     }
 
+    #[must_use]
     pub fn disassemble(self) -> (Vec<u64>, Vec<I>, Vec<N>) {
         (self.offsets, self.indices, self.values)
     }

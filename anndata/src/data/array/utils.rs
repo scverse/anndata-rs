@@ -136,10 +136,10 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
     }
 }
 
-/// row and column indexing of csr_matrix
-/// - major_idx: row_idx of csr_matrix, col_idx of csc_matrix
-/// - minor_idx: col_idx of csr_matrix, row_idx of csc_matrix
-/// - len_minor: number of columns/rows of in the csr_matrix/csc_matrix
+/// row and column indexing of `csr_matrix`
+/// - `major_idx`: `row_idx` of `csr_matrix`, `col_idx` of `csc_matrix`
+/// - `minor_idx`: `col_idx` of `csr_matrix`, `row_idx` of `csc_matrix`
+/// - `len_minor`: number of columns/rows of in the `csr_matrix`/`csc_matrix`
 /// - offset: offsets (indptr)
 /// - indices: minor indices
 /// - data: values in the matrix

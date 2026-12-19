@@ -5,7 +5,7 @@ use core::fmt::{Debug, Display, Formatter};
 use ndarray::{ArrayD, CowArray, IxDyn};
 use serde::{Deserialize, Serialize};
 
-/// All data types that can be stored in an AnnData object.
+/// All data types that can be stored in an `AnnData` object.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum DataType {
     Array(ScalarType),
@@ -27,6 +27,7 @@ pub enum DataType {
 }
 
 impl DataType {
+    #[must_use]
     pub fn scalar_type(&self) -> Option<ScalarType> {
         match self {
             DataType::CsrMatrix { dtype, .. } | DataType::CscMatrix { dtype, .. } => Some(*dtype),
@@ -55,7 +56,7 @@ impl Display for DataType {
     }
 }
 
-/// All scalar types that are supported in an AnnData object.
+/// All scalar types that are supported in an `AnnData` object.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum ScalarType {
     I8,
@@ -73,6 +74,7 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
+    #[must_use]
     pub fn is_numeric(&self) -> bool {
         matches!(
             self,
@@ -89,6 +91,7 @@ impl ScalarType {
         )
     }
 
+    #[must_use]
     pub fn is_integer(&self) -> bool {
         matches!(
             self,
@@ -346,7 +349,7 @@ impl BackendData for u32 {
         DynScalar::U32(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::U32(arr)
     }
 
@@ -374,7 +377,7 @@ impl BackendData for u64 {
         DynScalar::U64(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::U64(arr)
     }
 
@@ -402,7 +405,7 @@ impl BackendData for f32 {
         DynScalar::F32(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::F32(arr)
     }
 
@@ -430,7 +433,7 @@ impl BackendData for f64 {
         DynScalar::F64(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::F64(arr)
     }
 
@@ -458,7 +461,7 @@ impl BackendData for String {
         DynScalar::String(self.clone())
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::String(arr)
     }
 
@@ -486,7 +489,7 @@ impl BackendData for bool {
         DynScalar::Bool(*self)
     }
 
-    fn into_dyn_arr<'a>(arr: CowArray<'a, Self, IxDyn>) -> DynCowArray<'a> {
+    fn into_dyn_arr(arr: CowArray<'_, Self, IxDyn>) -> DynCowArray<'_> {
         DynCowArray::Bool(arr)
     }
 

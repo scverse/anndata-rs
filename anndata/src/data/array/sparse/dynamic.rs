@@ -164,6 +164,7 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Selectable
 }
 
 impl<T: SpIndex + num::Integer + num::FromPrimitive> DynSparseMatrix<T> {
+    #[must_use]
     pub fn is_csr(&self) -> bool {
         crate::macros::dyn_map_fun!(self, DynSparseMatrix, is_csr)
     }
@@ -360,6 +361,7 @@ impl ArrayArithmetic for DynIndSparseMatrix {
 }
 
 impl DynIndSparseMatrix {
+    #[must_use]
     pub fn is_csr(&self) -> bool {
         crate::macros::dyn_index_map_fun!(self, DynIndSparseMatrix, is_csr)
     }

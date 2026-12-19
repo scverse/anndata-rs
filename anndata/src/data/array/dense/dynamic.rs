@@ -158,16 +158,19 @@ macro_rules! impl_dynarray_into_array{
 }
 
 impl DynArray {
+    #[must_use]
     pub fn ndim(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynArray, ndim)
     }
 
+    #[must_use]
     pub fn shape(&self) -> Shape {
         crate::macros::dyn_map_fun!(self, DynArray, shape)
             .to_vec()
             .into()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynArray, len)
     }
@@ -343,16 +346,19 @@ impl From<DynScalar> for DynCowArray<'_> {
 }
 
 impl DynCowArray<'_> {
+    #[must_use]
     pub fn ndim(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynCowArray, ndim)
     }
 
+    #[must_use]
     pub fn shape(&self) -> Shape {
         crate::macros::dyn_map_fun!(self, DynCowArray, shape)
             .to_vec()
             .into()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynCowArray, len)
     }

@@ -367,7 +367,7 @@ pub trait DatasetOp<B: Backend + ?Sized> {
     ///
     /// Returns an error if the dataset is not a scalar or the backend fails to read it.
     fn read_scalar<T: BackendData>(&self) -> Result<T> {
-        self.read_array::<T, Ix0>().map(|x| x.into_scalar())
+        self.read_array::<T, Ix0>().map(Array::into_scalar)
     }
 
     /// Write `arr` over the whole dataset.
