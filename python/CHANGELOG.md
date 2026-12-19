@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.7.0...anndata_rs-v0.7.1) - 2026-12-19
+
+### Fixed
+
+- allow combining matrices differing in index type or canonicalness ([#79](https://github.com/scverse/anndata-rs/pull/79))
+- remove many possible crashes ([#83](https://github.com/scverse/anndata-rs/pull/83))
+- reading and selection regressions from #73 ([#81](https://github.com/scverse/anndata-rs/pull/81))
+- write narrowed index types again, write per shard/chunk ([#78](https://github.com/scverse/anndata-rs/pull/78))
+
+### Other
+
+- [**breaking**] no panic ([#85](https://github.com/scverse/anndata-rs/pull/85))
+
 ## [0.7.0](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.3...anndata_rs-v0.7.0) - 2026-12-17
 
 Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
