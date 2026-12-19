@@ -409,7 +409,7 @@ pub trait AnnDataOp {
 
         // Copy X
         let x = self.x()?;
-        if let (Some(dtype), Some(chunks)) = (x.dtype(), x.iter::<ArrayData>(10000)?) {
+        if let (Some(dtype), Some(chunks)) = (x.dtype(), x.chunks::<ArrayData>(10000)?) {
             // One builder per group, in the order of `adatas`
             let mut x_builders: Vec<_> = match dtype {
                 DataType::Array(t) => adatas
@@ -1413,7 +1413,7 @@ pub trait AxisArraysOp {
     {
         Ok(self
             .get(key)?
-            .map(|e| e.iter(chunk_size))
+            .map(|e| e.chunks(chunk_size))
             .transpose()
             .with_context(|| format!("key: {key}"))?
             .flatten())
@@ -1574,7 +1574,7 @@ pub trait ArrayElemOp {
     /// # Errors
     ///
     /// Returns an error if the backend fails to read the data or it cannot be converted to `D`.
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
@@ -1649,7 +1649,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
             .transpose()
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1704,7 +1704,7 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         self.select(slice.as_ref()).map(Some)
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1774,11 +1774,11 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         self.as_ref().map_or(Ok(None), |x| x.slice(slice))
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref().map_or(Ok(None), |x| x.iter(chunk_size))
+        self.as_ref().map_or(Ok(None), |x| x.chunks(chunk_size))
     }
 }

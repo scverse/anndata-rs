@@ -71,7 +71,7 @@ impl<'py> IntoPyObject<'py> for PyArrayData {
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self.0 {
             ArrayData::CscMatrix(m) | ArrayData::CsrMatrix(m) => array::sparse_to_py(m, py),
-            ArrayData::Array(arr) => array::arr_to_py(arr, py),
+            ArrayData::Array(arr) => Ok(array::arr_to_py(arr, py)),
             ArrayData::CsrNonCanonical(csr) => array::csr_noncanonical_to_py(csr, py),
             ArrayData::DataFrame(df) => PyDataFrame(df).into_pyobject(py),
         }

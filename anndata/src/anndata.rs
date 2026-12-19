@@ -289,7 +289,7 @@ impl<B: Backend> AnnData<B> {
 
         if saved_fields.contains("X") {
             if let Some(chunk_size) = chunk_size {
-                if let Some(chunks) = self.x.iter::<ArrayData>(chunk_size)? {
+                if let Some(chunks) = self.x.chunks::<ArrayData>(chunk_size)? {
                     chunks
                         .map_ok(|x| x.0)
                         .process_results(|iter| adata.set_x_from_iter(iter))??;

@@ -671,7 +671,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         }
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,

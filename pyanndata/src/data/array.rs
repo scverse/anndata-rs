@@ -67,7 +67,7 @@ macro_rules! proc_py_numeric {
 }
 
 /// Extract each element as a string, returning the first error.
-fn extract_strings(py: Python<'_>, arr: ArrayViewD<'_, Py<PyAny>>) -> PyResult<ArrayD<String>> {
+fn extract_strings(py: Python<'_>, arr: &ArrayViewD<'_, Py<PyAny>>) -> PyResult<ArrayD<String>> {
     let mut err = None;
     let out = arr.map(|x| {
         x.extract::<String>(py).unwrap_or_else(|e| {
@@ -87,10 +87,10 @@ pub(super) fn to_array(ob: &Bound<'_, PyAny>) -> PyResult<DynArray> {
             .getattr("astype")?
             .call1(("object",))?
             .extract::<PyReadonlyArrayDyn<Py<PyAny>>>()?;
-        extract_strings(py, arr.as_array())?.into()
+        extract_strings(py, &arr.as_array())?.into()
     } else if dtype == "O" {
         let arr = ob.extract::<PyReadonlyArrayDyn<Py<PyAny>>>()?;
-        extract_strings(py, arr.as_array())?.into()
+        extract_strings(py, &arr.as_array())?.into()
     } else {
         let ty = ob.getattr("dtype")?.getattr("name")?;
         let ty = ty.extract::<&str>()?;
@@ -172,8 +172,8 @@ pub(super) fn to_csr_noncanonical(ob: &Bound<'_, PyAny>) -> PyResult<DynCsrNonCa
     Ok(csr)
 }
 
-pub(super) fn arr_to_py(arr: DynArray, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    let res = match arr {
+pub(super) fn arr_to_py(arr: DynArray, py: Python<'_>) -> Bound<'_, PyAny> {
+    match arr {
         DynArray::I8(arr) => arr.into_pyarray(py).into_any(),
         DynArray::I16(arr) => arr.into_pyarray(py).into_any(),
         DynArray::I32(arr) => arr.into_pyarray(py).into_any(),
@@ -189,8 +189,7 @@ pub(super) fn arr_to_py(arr: DynArray, py: Python<'_>) -> PyResult<Bound<'_, PyA
             .mapv(|x| PyString::new(py, &x).into_any().unbind())
             .into_pyarray(py)
             .into_any(),
-    };
-    Ok(res)
+    }
 }
 
 /// Build a `scipy.sparse.{format}_matrix` from its raw parts.

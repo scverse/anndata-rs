@@ -1,8 +1,9 @@
 use anyhow::{Result, bail};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use ndarray::{Array1, Array2, IxDyn, Slice, SliceInfo, SliceInfoElem};
 use serde_json::Value;
 use smallvec::{SmallVec, smallvec};
+use std::iter::{Copied, Rev, StepBy};
 use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 
 /// A structure that represents a shape, internally represented as a small vector.
@@ -145,7 +146,7 @@ impl TryInto<SliceInfo<Vec<SliceInfoElem>, IxDyn, IxDyn>> for SelectInfo {
             .into_iter()
             .map(|e| match e {
                 SelectInfoElem::Slice(s) => Ok(SliceInfoElem::from(s)),
-                _ => bail!("Cannot convert SelectInfo to SliceInfo"),
+                SelectInfoElem::Index(_) => bail!("Cannot convert SelectInfo to SliceInfo"),
             })
             .collect();
         let slice = SliceInfo::try_from(elems?)?;
@@ -455,7 +456,12 @@ impl<'a> SelectInfoBounds<'a> {
     /// Calculates and returns the output shape based on the selection bounds.
     #[must_use]
     pub fn out_shape(&self) -> Shape {
-        Shape::from(self.select.iter().map(|x| x.len()).collect::<Vec<_>>())
+        Shape::from(
+            self.select
+                .iter()
+                .map(SelectInfoElemBounds::len)
+                .collect::<Vec<_>>(),
+        )
     }
 
     /// Returns the total number of elements in the output shape.
@@ -607,12 +613,32 @@ impl<'a> SelectInfoElemBounds<'a> {
 
     /// Returns an iterator over the indices represented by the selection element.
     #[must_use]
-    pub fn iter(&self) -> Box<dyn ExactSizeIterator<Item = usize> + 'a> {
+    pub fn iter(&self) -> SelectInfoElemBoundsIter<'a> {
         match self {
-            Self::Index(idx) => Box::new(idx.iter().copied()),
-            // `index` has ndarray's semantics: a negative step counts back from `end - 1`
-            &Self::Slice(slice) => Box::new((0..slice.len()).map(move |i| slice.index(i))),
+            Self::Index(idx) => Either::Left(idx.iter().copied()),
+            &Self::Slice(SliceBounds { start, end, step }) => Either::Right(if step > 0 {
+                Either::Left((start..end).step_by(step.unsigned_abs()))
+            } else {
+                // ndarray's semantics: a negative step counts back from `end - 1`
+                Either::Right((start..end).rev().step_by(step.unsigned_abs()))
+            }),
         }
+    }
+}
+
+// TODO: once naming anonymous types is stable, replace this
+/// Iterator over the indices of a [`SelectInfoElemBounds`].
+pub type SelectInfoElemBoundsIter<'a> = Either<
+    Copied<std::slice::Iter<'a, usize>>,
+    Either<StepBy<Range<usize>>, StepBy<Rev<Range<usize>>>>,
+>;
+
+impl<'a> IntoIterator for &SelectInfoElemBounds<'a> {
+    type Item = usize;
+    type IntoIter = SelectInfoElemBoundsIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
@@ -690,7 +716,8 @@ pub const SLICE_FULL: Slice = Slice {
 /// let (unique_idx, mapping) = unique_indices_sorted(ori_idx, upper_bound);
 /// assert_eq!(ori_idx, mapping.iter().map(|x| unique_idx[*x]).collect::<Vec<usize>>())
 /// ```
-fn _unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>, Vec<usize>) {
+#[cfg_attr(not(test), expect(dead_code, reason = "only used in tests for now"))]
+fn unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>, Vec<usize>) {
     let mut mask = vec![upper_bound; upper_bound];
     // Set the mask for the present indices
     for i in indices {
@@ -704,11 +731,11 @@ fn _unique_indices_sorted(indices: &[usize], upper_bound: usize) -> (Vec<usize>,
 
     // Find the new order
     mask.iter_mut().fold(0, |acc, x| {
-        if *x != upper_bound {
+        if *x == upper_bound {
+            acc
+        } else {
             *x = acc;
             acc + 1
-        } else {
-            acc
         }
     });
 
@@ -767,16 +794,25 @@ mod tests {
             let max = (*input.iter().max().unwrap_or(&0) as usize) + 1;
             let indices = input.into_iter().map(|x| x as usize).collect::<Vec<_>>();
             let sorted_expected = indices.iter().copied().unique().sorted().collect::<Vec<_>>();
-            let (sorted, mapping) = _unique_indices_sorted(indices.as_slice(), max);
+            let (sorted, mapping) = unique_indices_sorted(indices.as_slice(), max);
             assert_eq!(sorted, sorted_expected);
             assert_eq!(indices, mapping.iter().map(|x| sorted[*x]).collect::<Vec<_>>());
+        }
+
+        #[test]
+        fn test_slice_iter(start in -20isize..20, end in proptest::option::of(-20isize..20), step in (-5isize..5).prop_filter("nonzero", |s| *s != 0), bound in 0usize..15) {
+            let sel = SelectInfoElem::Slice(Slice { start, end, step });
+            let b = SelectInfoElemBounds::new(&sel, bound).unwrap();
+            let it = b.iter();
+            prop_assert_eq!(it.len(), b.len());
+            prop_assert_eq!(it.collect::<Vec<_>>(), (0..b.len()).map(|i| b.index(i)).collect::<Vec<_>>());
         }
     }
 
     #[test]
     fn test_basic() {
         assert_eq!(
-            _unique_indices_sorted(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 11),
+            unique_indices_sorted(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 11),
             (
                 vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
                 vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9],

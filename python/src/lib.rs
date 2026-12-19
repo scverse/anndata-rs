@@ -6,6 +6,7 @@ mod anndata_rs {
     use pyo3::{Bound, PyResult};
 
     #[pymodule_init]
+    #[expect(clippy::unnecessary_wraps, reason = "pyo3 needs it")]
     fn init(_: &Bound<'_, PyModule>) -> PyResult<()> {
         pyo3_log::init();
         Ok(())
