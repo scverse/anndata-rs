@@ -1,6 +1,6 @@
 [package]
 name = "anndata_rs"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 authors = ["Kai Zhang <kai@kzhang.org>"]
 description = "Rust APIs"
@@ -9,7 +9,7 @@ repository = "https://github.com/scverse/anndata-rs"
 keywords = ["data"]
 
 [dependencies]
-pyanndata = { version = "0.8.0", path = "../pyanndata" }
+pyanndata = { version = "0.9.0", path = "../pyanndata" }
 pyo3-log = "0.13.4"
 
 [dependencies.pyo3]
