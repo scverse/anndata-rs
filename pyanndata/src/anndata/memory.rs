@@ -661,12 +661,14 @@ impl ArrayElemOp for ArrayElem<'_> {
         }
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        let array = self.0.extract::<PyArrayData>()?;
-        Ok(PyArrayIterator::new(array, chunk_size)?)
+        self.0
+            .extract::<Option<PyArrayData>>()?
+            .map(|array| Ok(PyArrayIterator::new(array, chunk_size)?))
+            .transpose()
     }
 }

@@ -247,7 +247,8 @@ pub trait AnnDataOp {
         }
 
         // Copy X
-        if let Some(dtype) = self.x()?.dtype() {
+        let x = self.x()?;
+        if let (Some(dtype), Some(chunks)) = (x.dtype(), x.iter::<ArrayData>(10000)?) {
             // One builder per group, in the order of `adatas`
             let mut x_builders: Vec<_> = match dtype {
                 DataType::Array(t) => adatas
@@ -261,7 +262,7 @@ pub trait AnnDataOp {
                 _ => anyhow::bail!("Unsupported data type for X"),
             };
 
-            for chunk in self.x()?.iter::<ArrayData>(10000)? {
+            for chunk in chunks {
                 let (chunk, start, end) = chunk?;
                 let mut rows = vec![Vec::new(); adatas.len()];
                 for (i, g) in groups[start..end].iter().enumerate() {
@@ -1147,7 +1148,7 @@ pub trait AxisArraysOp {
         }))
     }
 
-    /// Returns an iterator over chunks of the data. `None` for a missing key.
+    /// Returns an iterator over chunks of the data. `None` for a missing key or an empty element.
     fn get_item_iter<D>(
         &self,
         key: &str,
@@ -1157,7 +1158,12 @@ pub trait AxisArraysOp {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.get(key)?.map(|x| x.iter(chunk_size)).transpose()
+        Ok(self
+            .get(key)?
+            .map(|e| e.iter(chunk_size))
+            .transpose()
+            .with_context(|| format!("key: {key}"))?
+            .flatten())
     }
 }
 
@@ -1294,8 +1300,8 @@ pub trait ArrayElemOp {
             .transpose()
     }
 
-    /// Returns an iterator over chunks of the data. Fails for an empty element.
-    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    /// Returns an iterator over chunks of the data. `None` for an empty element.
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
@@ -1370,12 +1376,15 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
             .transpose()
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.chunked(chunk_size)
+        if self.is_none() {
+            return Ok(None);
+        }
+        self.chunked(chunk_size).map(Some)
     }
 }
 
@@ -1422,12 +1431,12 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         self.select(slice.as_ref()).map(Some)
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.chunked(chunk_size)
+        self.chunked(chunk_size).map(Some)
     }
 }
 
@@ -1492,13 +1501,11 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         self.as_ref().map_or(Ok(None), |x| x.slice(slice))
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Self::ArrayIter<D>>
+    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref()
-            .context("cannot iterate over an empty element")?
-            .iter(chunk_size)
+        self.as_ref().map_or(Ok(None), |x| x.iter(chunk_size))
     }
 }
