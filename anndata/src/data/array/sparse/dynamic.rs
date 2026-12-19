@@ -516,10 +516,11 @@ impl_tryfrom_dynind_to_dynsparse!(i16, I16, i32, I32, i64, I64, u16, U16, u32, U
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::utils::to_usize;
 
     fn csr<T>(vals: Vec<T>) -> CsMatI<T, u64, u64> {
         let n = vals.len() as u64;
-        CsMatI::new((1, n as usize), vec![0, n], (0..n).collect(), vals)
+        CsMatI::new((1, to_usize(n)), vec![0, n], (0..n).collect(), vals)
     }
 
     #[test]

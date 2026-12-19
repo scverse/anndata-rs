@@ -163,7 +163,7 @@ pub trait AttributeOp<B: Backend + ?Sized> {
         T: Deserialize<'de>,
     {
         let value = self.get_json_attr(name)?;
-        T::deserialize(value).map_err(|e| e.into())
+        T::deserialize(value).map_err(Into::into)
     }
 
     fn new_attr<T: Into<Value>>(&mut self, name: &str, value: T) -> Result<()> {

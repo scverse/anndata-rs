@@ -1,3 +1,5 @@
+#![allow(clippy::cast_possible_truncation, reason = "64-bit only")]
+
 use anndata::concat::{JoinType, concat};
 use anndata::data::SelectInfoElem;
 use anndata::reader::MMReader;
@@ -6,6 +8,7 @@ use anndata_hdf5::H5;
 use anndata_test_utils as utils;
 use anndata_test_utils::with_tmp_dir;
 use anndata_zarr::Zarr;
+use itertools::Itertools as _;
 use sprs::CsMatI;
 
 #[test]
@@ -108,7 +111,7 @@ fn test_speacial_cases() {
         let file = dir.join("test.zarr");
         let adata_gen = || AnnData::<Zarr>::new(&file).unwrap();
         utils::test_speacial_cases(adata_gen);
-    })
+    });
 }
 
 #[test]
@@ -121,7 +124,7 @@ fn test_noncanonical() {
         let file = dir.join("test.zarr");
         let adata_gen = || AnnData::<Zarr>::new(&file).unwrap();
         utils::test_noncanonical(adata_gen);
-    })
+    });
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn test_io() {
         let file = dir.join("test.zarr");
         let adata_gen = || AnnData::<Zarr>::new(&file).unwrap();
         utils::test_io(adata_gen);
-    })
+    });
 }
 
 #[test]
@@ -147,7 +150,7 @@ fn test_index() {
         let file = dir.join("test.zarr");
         let adata_gen = || AnnData::<Zarr>::new(&file).unwrap();
         utils::test_index(adata_gen);
-    })
+    });
 }
 
 #[test]
@@ -160,7 +163,7 @@ fn test_iterator() {
         let file = dir.join("test.zarr");
         let adata_gen = || AnnData::<Zarr>::new(&file).unwrap();
         utils::test_iterator(adata_gen);
-    })
+    });
 }
 
 #[test]
@@ -311,9 +314,14 @@ fn test_write_config_reaches_sparse_path() {
     let mut indices: Vec<i32> = Vec::new();
     let mut data: Vec<f64> = Vec::new();
     for r in 0..rows {
-        let mut row: Vec<i32> = (0..per_row).map(|k| ((k * 7 + r) % cols) as i32).collect();
+        let mut row: Vec<i32> = (0..per_row)
+            .map(|k| i32::try_from((k * 7 + r) % cols))
+            .try_collect()
+            .unwrap();
         row.sort_unstable();
         row.dedup();
+        #[expect(clippy::cast_precision_loss, reason = "arbitrary test values")]
+        #[expect(clippy::cast_sign_loss, reason = "arbitrary test values")]
         data.extend(row.iter().map(|c| ((r + *c as usize) % 3) as f64));
         indices.extend(row);
         indptr.push(indices.len() as u64);

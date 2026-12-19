@@ -10,15 +10,16 @@ use anndata_test_utils::bench::{bench_param, make_csr, time_it};
 use num::ToPrimitive;
 use sprs::SpIndex;
 
-fn run_case<T>(label: &str, rows: usize, cols: usize, per_row: usize, repeats: usize)
+fn run_case<T>(label: &str, rows: usize, cols: usize, per_row: usize, repeats: u32)
 where
     T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive,
 {
     let csr = make_csr::<T>(rows, cols, per_row);
+    #[expect(clippy::cast_precision_loss, reason = "only for display")]
+    let density = 100.0 * csr.nnz() as f64 / (rows as f64 * cols as f64);
     println!(
-        "\n=== {label}: {rows}x{cols}, nnz={}, density={:.2}% ===",
-        csr.nnz(),
-        100.0 * csr.nnz() as f64 / (rows as f64 * cols as f64)
+        "\n=== {label}: {rows}x{cols}, nnz={}, density={density:.2}% ===",
+        csr.nnz()
     );
 
     // Half the rows, every column (fast path: contiguous minor axis).

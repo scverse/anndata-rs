@@ -7,6 +7,7 @@ use num::ToPrimitive;
 use rayon::prelude::*;
 use sprs::{CompressedStorage, CsMatI, SpIndex};
 
+use crate::data::utils::to_usize;
 use crate::{
     HasShape, Readable, ReadableArray, Selectable, Writable, WritableArray,
     backend::{
@@ -104,12 +105,12 @@ fn try_new_checked_parallel<N, T: SpIndex>(
         bail!("indptr must start at 0");
     }
     let nnz = indptr[indptr.len() - 1];
-    if nnz as usize != indices.len() {
+    if to_usize(nnz) != indices.len() {
         bail!("indices length and indptr nnz do not match");
     }
 
     indptr.par_windows(2).try_for_each(|range| {
-        let (start, end) = (range[0] as usize, range[1] as usize);
+        let (start, end) = (to_usize(range[0]), to_usize(range[1]));
         let mut prev = None;
         for &idx in &indices[start..end] {
             let idx_usize = idx
@@ -268,12 +269,12 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
     );
     assert_eq!(indptr[0], 0, "indptr must start at 0");
     assert_eq!(
-        *indptr.last().expect("indptr length was checked") as usize,
+        to_usize(*indptr.last().expect("indptr length was checked")),
         indices.len(),
         "indptr must end at nnz"
     );
     for slot in 0..n_major {
-        let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+        let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
         assert!(start <= end, "indptr must be non-decreasing");
         let mut prev: Option<usize> = None;
         for idx in &indices[start..end] {
@@ -315,7 +316,7 @@ where
     let nnz_scanned: usize = (0..n_major)
         .map(|i| {
             let slot = major_bounds.index(i);
-            (indptr[slot + 1] - indptr[slot]) as usize
+            to_usize(indptr[slot + 1] - indptr[slot])
         })
         .sum();
 
@@ -325,7 +326,7 @@ where
         let mut new_data = Vec::with_capacity(nnz_scanned);
         for i in 0..n_major {
             let slot = major_bounds.index(i);
-            let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+            let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
             new_indices.extend_from_slice(&indices[start..end]);
             new_data.extend_from_slice(&data[start..end]);
             new_indptr.push(new_indices.len() as u64);
@@ -344,7 +345,7 @@ where
         let mut new_data = Vec::with_capacity(estimate);
         for i in 0..n_major {
             let slot = major_bounds.index(i);
-            let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+            let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
             let run = &indices[start..end];
             let from = start + run.partition_point(|x| x.index() < lo);
             let to = start + run.partition_point(|x| x.index() < hi);
@@ -374,7 +375,7 @@ where
             if is_monotonic {
                 for i in 0..n_major {
                     let slot = major_bounds.index(i);
-                    let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+                    let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
                     for j in start..end {
                         let pos = table[indices[j].index()];
                         if pos != NOT_SELECTED {
@@ -388,7 +389,7 @@ where
                 let mut workspace: Vec<(u32, N)> = Vec::new();
                 for i in 0..n_major {
                     let slot = major_bounds.index(i);
-                    let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+                    let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
                     workspace.clear();
                     for j in start..end {
                         let pos = table[indices[j].index()];
@@ -409,7 +410,7 @@ where
             let mut workspace: Vec<(usize, N)> = Vec::new();
             for i in 0..n_major {
                 let slot = major_bounds.index(i);
-                let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+                let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
                 if is_monotonic {
                     for j in start..end {
                         if let Some(positions) = map.get(&indices[j].index()) {
@@ -657,7 +658,7 @@ impl<N: BackendData, T: BackendData + SpIndex + num::FromPrimitive> Readable for
         };
         try_new_checked_parallel(
             storage,
-            (shape[0] as usize, shape[1] as usize),
+            (to_usize(shape[0]), to_usize(shape[1])),
             indptr?,
             indices?,
             data?,
@@ -771,8 +772,8 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                                 &indptr_ds,
                                 &[SelectInfoElem::from(start..end + 1)],
                             )?;
-                            let nnz_start = indptr[0] as usize;
-                            let nnz_end = *indptr.last().context("empty indptr")? as usize;
+                            let nnz_start = to_usize(indptr[0]);
+                            let nnz_end = to_usize(*indptr.last().context("empty indptr")?);
                             let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
                             let (data, indices) = rayon::join(
                                 || {

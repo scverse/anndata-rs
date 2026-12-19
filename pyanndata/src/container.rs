@@ -33,7 +33,7 @@ impl PyElem {
         self.0.is_scalar()
     }
 
-    fn __getitem__<'py>(&self, subscript: &Bound<'py, PyAny>) -> Result<PyData> {
+    fn __getitem__(&self, subscript: &Bound<'_, PyAny>) -> Result<PyData> {
         self.0.get(subscript)
     }
 
@@ -116,7 +116,7 @@ impl PyArrayElem {
     ///
     /// Parameters
     /// ----------
-    /// chunk_size
+    /// `chunk_size`
     ///     Number of rows of a single chunk.
     ///
     /// Returns
@@ -252,7 +252,7 @@ impl PyAxisArrays {
     ///
     /// Returns
     /// -------
-    /// Optional[PyArrayElem]
+    /// Optional[`PyArrayElem`]
     #[pyo3(text_signature = "($self, key)")]
     fn el(&self, key: &str) -> Result<PyArrayElem> {
         self.0.el(key)

@@ -1,5 +1,6 @@
 //! Helpers shared by the manual benchmarks in `tests/*_bench.rs`.
 use std::hint::black_box;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use anndata::backend::BackendData;
@@ -9,6 +10,7 @@ use sprs::{CsMatI, SpIndex};
 ///
 /// Generic over the index type so benchmarks can match scipy's `int32`
 /// indices as well as the wider `i64` this crate also supports.
+#[must_use]
 pub fn make_csr<T>(rows: usize, cols: usize, per_row: usize) -> CsMatI<f32, T, u64>
 where
     T: BackendData + SpIndex,
@@ -26,6 +28,7 @@ where
             .collect::<Vec<_>>();
         cols_for_row.sort_unstable();
         cols_for_row.dedup();
+        #[expect(clippy::cast_precision_loss, reason = "arbitrary test values")]
         data.extend((0..cols_for_row.len()).map(|k| k as f32));
         indices.extend(cols_for_row);
         indptr.push(indices.len() as u64);
@@ -35,7 +38,8 @@ where
 }
 
 /// Read a size parameter from the environment.
-pub fn bench_param(name: &str, default: usize) -> usize {
+#[must_use]
+pub fn bench_param<T: FromStr>(name: &str, default: T) -> T {
     std::env::var(name)
         .ok()
         .and_then(|x| x.parse().ok())
@@ -43,13 +47,13 @@ pub fn bench_param(name: &str, default: usize) -> usize {
 }
 
 /// Run `f` once as warmup, then `repeats` times, and print and return the average duration.
-pub fn time_it<T>(label: &str, repeats: usize, mut f: impl FnMut() -> T) -> Duration {
+pub fn time_it<T>(label: &str, repeats: u32, mut f: impl FnMut() -> T) -> Duration {
     black_box(f());
     let start = Instant::now();
     for _ in 0..repeats {
         black_box(f());
     }
-    let avg = start.elapsed() / repeats as u32;
+    let avg = start.elapsed() / repeats;
     println!("{label:<44} {:>9.3} ms/iter", avg.as_secs_f64() * 1000.0);
     avg
 }
