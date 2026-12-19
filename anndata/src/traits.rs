@@ -1592,7 +1592,9 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn is_cached(&self) -> bool {
-        self.lock().as_ref().is_some_and(super::container::base::InnerArrayElem::is_cached)
+        self.lock()
+            .as_ref()
+            .is_some_and(super::container::base::InnerArrayElem::is_cached)
     }
 
     fn enable_cache(&self) {
@@ -1608,7 +1610,9 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn dtype(&self) -> Option<DataType> {
-        self.lock().as_ref().map(super::container::base::InnerArrayElem::dtype)
+        self.lock()
+            .as_ref()
+            .map(super::container::base::InnerArrayElem::dtype)
     }
 
     fn shape(&self) -> Option<Shape> {
