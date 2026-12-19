@@ -421,7 +421,7 @@ pub fn vec_usize_to_u64(v: Vec<usize>) -> Vec<u64> {
         use std::mem::ManuallyDrop;
 
         let mut v = ManuallyDrop::new(v);
-        Vec::from_raw_parts(v.as_mut_ptr() as *mut u64, v.len(), v.capacity())
+        Vec::from_raw_parts(v.as_mut_ptr().cast::<u64>(), v.len(), v.capacity())
     }
 
     #[cfg(not(target_pointer_width = "64"))]

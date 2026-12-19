@@ -181,7 +181,7 @@ pub(crate) enum IoError {
     UnsupportedMatrixMarketFormat,
 }
 
-use self::IoError::*;
+use self::IoError::{BadMatrixMarketFile, UnsupportedMatrixMarketFormat};
 
 impl fmt::Display for IoError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

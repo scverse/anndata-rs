@@ -394,7 +394,7 @@ pub trait AnnDataOp {
             let var_names = self.var_names()?;
             let var = self.read_var()?;
             let obs = self.read_obs()?;
-            for (_, adata, idx) in adatas.iter() {
+            for (_, adata, idx) in &adatas {
                 let idx = SelectInfoElem::from(idx);
                 if !obs_names.is_empty() {
                     adata.set_obs_names(obs_names.select(&idx)?)?;
@@ -445,7 +445,7 @@ pub trait AnnDataOp {
 
         Ok(adatas
             .into_iter()
-            .map(|(key, adata, _)| (key.to_string(), adata))
+            .map(|(key, adata, _)| (key.clone(), adata))
             .collect())
     }
 }
@@ -659,7 +659,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         let shape = new_elem.inner()?.shape().clone();
 
         match obs_lock.try_set(shape[0]).and(vars_lock.try_set(shape[1])) {
-            Ok(_) => {
+            Ok(()) => {
                 self.x.swap(&new_elem);
                 Ok(())
             }
@@ -680,11 +680,11 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.n_obs.try_set(shape[0])?;
         self.n_vars.try_set(shape[1])?;
 
-        if !self.x.is_none() {
-            self.x.inner()?.save(data)?;
-        } else {
+        if self.x.is_none() {
             let new_elem = ArrayElem::try_from(data.write(&self.file, "X")?)?;
             self.x.swap(&new_elem);
+        } else {
+            self.x.inner()?.save(data)?;
         }
         Ok(())
     }
@@ -761,7 +761,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.obsm
             .lock()
             .as_mut()
-            .map(|x| x.update_index())
+            .map(super::container::collection::InnerAxisArrays::update_index)
             .transpose()?;
         Ok(())
     }
@@ -777,7 +777,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.varm
             .lock()
             .as_mut()
-            .map(|x| x.update_index())
+            .map(super::container::collection::InnerAxisArrays::update_index)
             .transpose()?;
         Ok(())
     }
@@ -1592,7 +1592,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn is_cached(&self) -> bool {
-        self.lock().as_ref().is_some_and(|x| x.is_cached())
+        self.lock().as_ref().is_some_and(super::container::base::InnerArrayElem::is_cached)
     }
 
     fn enable_cache(&self) {
@@ -1608,7 +1608,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn dtype(&self) -> Option<DataType> {
-        self.lock().as_ref().map(|x| x.dtype())
+        self.lock().as_ref().map(super::container::base::InnerArrayElem::dtype)
     }
 
     fn shape(&self) -> Option<Shape> {

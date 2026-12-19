@@ -452,7 +452,7 @@ impl VecVecIndex {
                     .into(),
                 );
             }
-        };
+        }
         res
     }
 
