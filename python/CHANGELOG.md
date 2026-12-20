@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.7.0...anndata_rs-v0.8.0) - 2026-12-20
+
+### Added
+
+- [**breaking**] rename `ArrayElemOp::iter` to `chunks`; clippy pedantic ([#87](https://github.com/scverse/anndata-rs/pull/87))
+  - 32-bit targets are no longer built
+
+### Fixed
+
+- allow combining matrices differing in index type or canonicalness ([#79](https://github.com/scverse/anndata-rs/pull/79))
+- remove many possible crashes ([#83](https://github.com/scverse/anndata-rs/pull/83))
+  - errors instead of crashes, e.g. `IndexError` for wrong-length masks, `KeyError` for unknown names
+  - `concat` aligns layers to the joined variables and writes obsp block-diagonally
+- reading and selection regressions from #73 ([#81](https://github.com/scverse/anndata-rs/pull/81))
+  - broken CSR files (out-of-bounds indices, bad `indptr`) are rejected again
+  - HDF5 index selections read one hyperslab per axis instead of one point per element
+  - selections with fewer axes than the array, negative steps and 8-bit sparse indices work again
+- write narrowed index types again, write per shard/chunk ([#78](https://github.com/scverse/anndata-rs/pull/78))
+  - sparse indices are written as i32 or i64, whichever fits
+  - writes go one shard (Zarr) or chunk (HDF5) at a time: faster, less memory
+
+### Other
+
+- [**breaking**] no panic ([#85](https://github.com/scverse/anndata-rs/pull/85))
+  - out-of-range slices are clamped (`a[90:1000]` on 100 rows → 10 rows) instead of crashing
+  - methods on closed objects raise instead of crashing
+
 ## [0.7.0](https://github.com/scverse/anndata-rs/compare/anndata_rs-v0.6.3...anndata_rs-v0.7.0) - 2026-12-17
 
 Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
