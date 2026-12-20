@@ -64,6 +64,10 @@ pub(crate) fn select_by_names(
 }
 
 /// Copy all items of an element collection.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "single-use views, can’t be `Copy` because of `Bound`"
+)]
 pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -> Result<()> {
     for item in src.iter_item::<Data>()? {
         let (key, data) = item?;
@@ -73,6 +77,10 @@ pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -
 }
 
 /// Copy all arrays, selecting `select[i]` (if given) along axis `i`.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "single-use views, can’t be `Copy` because of `Bound`"
+)]
 pub(crate) fn copy_axis_arrays(
     src: impl AxisArraysOp,
     dst: impl AxisArraysOp,
@@ -181,20 +189,20 @@ pub fn concat<'py>(
     adatas: Vec<Py<PyAny>>,
     join: &str,
     label: Option<&str>,
-    keys: Option<Vec<String>>,
+    #[allow(clippy::needless_pass_by_value)] keys: Option<Vec<String>>,
     file: Option<PathBuf>,
     backend: Option<&str>,
 ) -> Result<Bound<'py, PyAny>> {
+    enum T<'a> {
+        H5(anndata::AnnData<H5>),
+        Py(PyAnnData<'a>),
+    }
+
     let join = match join {
         "inner" => JoinType::Inner,
         "outer" => JoinType::Outer,
         _ => bail!("Unknown join type: {join}"),
     };
-
-    enum T<'a> {
-        H5(anndata::AnnData<H5>),
-        Py(PyAnnData<'a>),
-    }
 
     let keys = keys.as_deref();
     let out = if let Some(file) = file {

@@ -3,6 +3,7 @@ use crate::data::{Data, Readable, Writable};
 
 use anyhow::Result;
 use std::collections::HashMap;
+use std::hash::RandomState;
 use std::ops::Deref;
 
 use super::{Element, MetaData};
@@ -10,7 +11,7 @@ use super::{Element, MetaData};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mapping(HashMap<String, Data>);
 
-impl From<Mapping> for HashMap<String, Data> {
+impl From<Mapping> for HashMap<String, Data, RandomState> {
     fn from(val: Mapping) -> Self {
         val.0
     }

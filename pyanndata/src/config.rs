@@ -75,7 +75,7 @@ impl PyCompression {
 /// ... })
 #[pyfunction]
 #[pyo3(name = "set_write_options", signature = (config))]
-pub fn py_set_default_write_config(config: Bound<'_, PyDict>) -> PyResult<()> {
+pub fn py_set_default_write_config(config: &Bound<'_, PyDict>) -> PyResult<()> {
     let mut new_config = get_default_write_config();
 
     if let Some(value) = config.get_item("compression")? {

@@ -37,18 +37,13 @@ pub enum JoinType {
 /// # Errors
 ///
 /// Returns an error if the inputs are empty or inconsistent, or reading from the inputs or writing to `out` fails.
-pub fn concat<A, O, S>(
+pub fn concat<A: AnnDataOp, O: AnnDataOp, S: ToString>(
     adatas: &[A],
     join: JoinType,
     label: Option<&str>,
     keys: Option<&[S]>,
     out: &O,
-) -> Result<()>
-where
-    A: AnnDataOp,
-    O: AnnDataOp,
-    S: ToString,
-{
+) -> Result<()> {
     let adatas = Slice1::try_from_slice(adatas)
         .map_err(|_| anyhow::anyhow!("need at least one AnnData object to concatenate"))?;
 
@@ -62,59 +57,83 @@ where
     }?;
     out.set_var_names(common_vars.iter().cloned().collect())?;
 
-    // Concatenate vars
-    {
-        let df_var = adatas
-            .iter1()
-            .map(|adata| {
-                let var = adata.read_var()?;
-                let var_names = adata.var_names()?;
-                // Creating the series
-                let columns: Vec<_> = var
-                    .columns()
-                    .iter()
-                    .map(|s| align_series(s, &var_names, &common_vars))
-                    .try_collect()?;
-                Ok(DataFrame::new_infer_height(columns)?)
-            })
-            .reduce(|a, b| {
-                let mut a = a?;
-                merge_df(&mut a, &b?)?;
-                anyhow::Ok(a)
-            })?;
-        out.set_var(df_var)?;
-    }
+    concat_vars(out, adatas, &common_vars)?;
+    concat_obs(join, label, keys, out, adatas)?;
+    concat_x(out, adatas, &common_vars)?;
+    concat_obsm(out, adatas)?;
+    concat_obsp(out, adatas)?;
+    concat_layers(out, adatas, &common_vars)?;
+    merge_uns(out, adatas)?;
 
-    // Concatenate obs
-    {
-        let obs_names = adatas
-            .iter()
-            .map(AnnDataOp::obs_names)
-            .flatten_ok()
-            .try_collect()?;
-        out.set_obs_names(obs_names)?;
+    Ok(())
+}
 
-        let mut dfs: Vec<DataFrame> = adatas.iter().map(AnnDataOp::read_obs).try_collect()?;
-        if let Some(keys) = keys {
-            for (df, key) in dfs.iter_mut().zip_eq(keys.iter()) {
-                let s = Series::new(
-                    label.unwrap_or("label").into(),
-                    vec![key.to_string(); df.height()],
-                );
-                df.insert_column(0, s.into())?;
-            }
+fn concat_vars<A: AnnDataOp, O: AnnDataOp>(
+    out: &O,
+    adatas: &mitsein::NonEmpty<[A]>,
+    common_vars: &IndexSet<String>,
+) -> Result<()> {
+    let df_var = adatas
+        .iter1()
+        .map(|adata| {
+            let var = adata.read_var()?;
+            let var_names = adata.var_names()?;
+            // Creating the series
+            let columns: Vec<_> = var
+                .columns()
+                .iter()
+                .map(|s| align_series(s, &var_names, common_vars))
+                .try_collect()?;
+            Ok(DataFrame::new_infer_height(columns)?)
+        })
+        .reduce(|a, b| {
+            let mut a = a?;
+            merge_df(&mut a, &b?)?;
+            anyhow::Ok(a)
+        })?;
+    out.set_var(df_var)?;
+    Ok(())
+}
+
+fn concat_obs<A: AnnDataOp, O: AnnDataOp, S: ToString>(
+    join: JoinType,
+    label: Option<&str>,
+    keys: Option<&[S]>,
+    out: &O,
+    adatas: &mitsein::NonEmpty<[A]>,
+) -> Result<()> {
+    let obs_names = adatas
+        .iter()
+        .map(AnnDataOp::obs_names)
+        .flatten_ok()
+        .try_collect()?;
+    out.set_obs_names(obs_names)?;
+    let mut dfs: Vec<DataFrame> = adatas.iter().map(AnnDataOp::read_obs).try_collect()?;
+    if let Some(keys) = keys {
+        for (df, key) in dfs.iter_mut().zip_eq(keys.iter()) {
+            let s = Series::new(
+                label.unwrap_or("label").into(),
+                vec![key.to_string(); df.height()],
+            );
+            df.insert_column(0, s.into())?;
         }
-        let dfs = dfs.into_iter().map(IntoLazy::lazy).collect::<Vec<_>>();
-        let mut args = polars::prelude::UnionArgs::default();
-        match join {
-            JoinType::Inner => args.diagonal = false,
-            JoinType::Outer => args.diagonal = true,
-        }
-        let df_obs = polars::prelude::concat(&dfs, args)?.collect()?;
-        out.set_obs(df_obs)?;
     }
+    let dfs = dfs.into_iter().map(IntoLazy::lazy).collect::<Vec<_>>();
+    let mut args = polars::prelude::UnionArgs::default();
+    match join {
+        JoinType::Inner => args.diagonal = false,
+        JoinType::Outer => args.diagonal = true,
+    }
+    let df_obs = polars::prelude::concat(&dfs, args)?.collect()?;
+    out.set_obs(df_obs)?;
+    Ok(())
+}
 
-    // Concatenate X
+fn concat_x<A: AnnDataOp, O: AnnDataOp>(
+    out: &O,
+    adatas: &mitsein::NonEmpty<[A]>,
+    common_vars: &IndexSet<String>,
+) -> Result<()> {
     if adatas
         .iter()
         .map(AnnDataOp::x)
@@ -123,77 +142,83 @@ where
         warn!("Some AnnData objects have no X matrix. The concatenated X matrix will be None.");
     } else {
         // the writer gets an iterator that stops at the first error, which is then returned
-        let xs = align_vars(adatas, &common_vars, |adata| adata.x()?.read());
+        let xs = align_vars(adatas, common_vars, |adata| adata.x()?.read());
         itertools::process_results(xs, |iter| out.set_x_from_iter(iter))??;
     }
+    Ok(())
+}
 
-    // Concatenate obsm
-    {
-        let obsm: Vec<_> = adatas.iter().map(|x| x.obsm()).try_collect()?;
-        let common_keys = common_keys(adatas, |x| x.obsm()?.keys())?;
-        for key in common_keys {
-            let arrs = concat_axis_arrays(&obsm, &key)?;
-            itertools::process_results(arrs, |arrs| out.obsm()?.add_iter(&key, arrs))??;
+fn concat_obsm<A: AnnDataOp, O: AnnDataOp>(out: &O, adatas: &mitsein::NonEmpty<[A]>) -> Result<()> {
+    let obsm: Vec<_> = adatas.iter().map(|x| x.obsm()).try_collect()?;
+    let common_keys = common_keys(adatas, |x| x.obsm()?.keys())?;
+    for key in common_keys {
+        let arrs = concat_axis_arrays(&obsm, &key)?;
+        itertools::process_results(arrs, |arrs| out.obsm()?.add_iter(&key, arrs))??;
+    }
+    Ok(())
+}
+
+/// Concatenate obsp block-diagonally: pairs from different objects stay empty
+fn concat_obsp<A: AnnDataOp, O: AnnDataOp>(out: &O, adatas: &mitsein::NonEmpty<[A]>) -> Result<()> {
+    let common_keys = common_keys(adatas, |x| x.obsp()?.keys())?;
+    let n_obs_total: usize = adatas.iter().map(AnnDataOp::n_obs).sum::<Result<_>>()?;
+    for key in common_keys {
+        let mut offset = 0;
+        let blocks = adatas.iter().map(|adata| {
+            let n_obs = adata.n_obs()?;
+            let cols: Vec<_> = (0..n_obs_total)
+                .map(|i| (offset..offset + n_obs).contains(&i).then(|| i - offset))
+                .collect();
+            offset += n_obs;
+            let arr: ArrayData = adata
+                .obsp()?
+                .get_item(&key)?
+                .with_context(|| format!("obsp[{key:?}] disappeared during concatenation"))?;
+            ensure!(
+                arr.shape().as_ref() == [n_obs, n_obs],
+                "obsp[{key:?}] has shape {}, expected ({n_obs}, {n_obs})",
+                arr.shape()
+            );
+            index_array(arr, &(0..n_obs).map(Some).collect::<Vec<_>>(), &cols)
+        });
+        itertools::process_results(blocks, |blocks| out.obsp()?.add_iter(&key, blocks))??;
+    }
+    Ok(())
+}
+
+/// Concat layers, aligned to the joined vars like X
+fn concat_layers<A: AnnDataOp, O: AnnDataOp>(
+    out: &O,
+    adatas: &mitsein::NonEmpty<[A]>,
+    common_vars: &IndexSet<String>,
+) -> Result<()> {
+    let common_keys = common_keys(adatas, |x| x.layers()?.keys())?;
+    for key in common_keys {
+        let arrs = align_vars(adatas, common_vars, |adata| adata.layers()?.get_item(&key));
+        itertools::process_results(arrs, |arrs| out.layers()?.add_iter(&key, arrs))??;
+    }
+    Ok(())
+}
+
+/// Add shared uns elements.
+fn merge_uns<A: AnnDataOp, O: AnnDataOp>(out: &O, adatas: &mitsein::NonEmpty<[A]>) -> Result<()> {
+    let (first, rest) = adatas.split_first();
+    let first = first.uns()?;
+    let rest: Vec<_> = rest.iter().map(|x| x.uns()).try_collect()?;
+    let common_keys = common_keys(adatas, |x| x.uns()?.keys())?;
+    for key in common_keys {
+        let Some(value) = first.get_item::<Data>(&key)? else {
+            continue;
+        };
+        // stops reading at the first error or mismatch
+        let all_equal = itertools::process_results(
+            rest.iter().map(|x| x.get_item::<Data>(&key)),
+            |mut items| items.all(|v| v.as_ref() == Some(&value)),
+        )?;
+        if all_equal {
+            out.uns()?.add(&key, value)?;
         }
     }
-
-    // Concatenate obsp block-diagonally: pairs from different objects stay empty
-    {
-        let common_keys = common_keys(adatas, |x| x.obsp()?.keys())?;
-        let n_obs_total: usize = adatas.iter().map(AnnDataOp::n_obs).sum::<Result<_>>()?;
-        for key in common_keys {
-            let mut offset = 0;
-            let blocks = adatas.iter().map(|adata| {
-                let n_obs = adata.n_obs()?;
-                let cols: Vec<_> = (0..n_obs_total)
-                    .map(|i| (offset..offset + n_obs).contains(&i).then(|| i - offset))
-                    .collect();
-                offset += n_obs;
-                let arr: ArrayData = adata
-                    .obsp()?
-                    .get_item(&key)?
-                    .with_context(|| format!("obsp[{key:?}] disappeared during concatenation"))?;
-                ensure!(
-                    arr.shape().as_ref() == [n_obs, n_obs],
-                    "obsp[{key:?}] has shape {}, expected ({n_obs}, {n_obs})",
-                    arr.shape()
-                );
-                index_array(arr, &(0..n_obs).map(Some).collect::<Vec<_>>(), &cols)
-            });
-            itertools::process_results(blocks, |blocks| out.obsp()?.add_iter(&key, blocks))??;
-        }
-    }
-
-    // Concat layers, aligned to the joined vars like X
-    {
-        let common_keys = common_keys(adatas, |x| x.layers()?.keys())?;
-        for key in common_keys {
-            let arrs = align_vars(adatas, &common_vars, |adata| adata.layers()?.get_item(&key));
-            itertools::process_results(arrs, |arrs| out.layers()?.add_iter(&key, arrs))??;
-        }
-    }
-
-    // Add shared uns elements.
-    {
-        let (first, rest) = adatas.split_first();
-        let first = first.uns()?;
-        let rest: Vec<_> = rest.iter().map(|x| x.uns()).try_collect()?;
-        let common_keys = common_keys(adatas, |x| x.uns()?.keys())?;
-        for key in common_keys {
-            let Some(value) = first.get_item::<Data>(&key)? else {
-                continue;
-            };
-            // stops reading at the first error or mismatch
-            let all_equal = itertools::process_results(
-                rest.iter().map(|x| x.get_item::<Data>(&key)),
-                |mut items| items.all(|v| v.as_ref() == Some(&value)),
-            )?;
-            if all_equal {
-                out.uns()?.add(&key, value)?;
-            }
-        }
-    }
-
     Ok(())
 }
 

@@ -395,7 +395,11 @@ pub struct PyArrayIterator<D> {
 
 impl<D> PyArrayIterator<D> {
     pub(crate) fn new(array: PyArrayData, chunk_size: usize) -> PyResult<Self> {
-        let total_rows = array.shape()[0];
+        let Some(&total_rows) = array.shape().as_ref().iter().next() else {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Cannot iterate 0D array",
+            ));
+        };
         Ok(Self {
             array,
             chunk_size,
