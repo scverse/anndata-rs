@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.8.0...pyanndata-v0.9.0) - 2026-12-20
+
+### Added
+
+- [**breaking**] rename `ArrayElemOp::iter` to `chunks`; clippy pedantic ([#87](https://github.com/scverse/anndata-rs/pull/87))
+
+### Fixed
+
+- remove many possible crashes ([#83](https://github.com/scverse/anndata-rs/pull/83))
+
+### Other
+
+- [**breaking**] no panic ([#85](https://github.com/scverse/anndata-rs/pull/85))
+
 ## [0.8.0](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.7.3...pyanndata-v0.8.0) - 2026-12-17
 
 Performance and storage improvements ([#73](https://github.com/scverse/anndata-rs/pull/73)).
