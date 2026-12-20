@@ -705,149 +705,140 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
         S: AsRef<crate::data::SelectInfoElem>,
         Self: Sized,
     {
-        fn contiguous_runs(bounds: &SelectInfoElemBounds<'_>) -> (usize, Vec<(usize, usize)>) {
-            if let SelectInfoElemBounds::Slice(slice) = bounds
-                && slice.step == 1
-            {
-                let len = slice.end - slice.start;
-                let runs = if len == 0 {
-                    Vec::new()
-                } else {
-                    vec![(slice.start, slice.end)]
-                };
-                return (len, runs);
-            }
+        let data_type = container.encoding_type()?;
+        let (DataType::CsrMatrix { .. } | DataType::CscMatrix { .. }) = data_type else {
+            bail!("Cannot read sparse matrix from group.")
+        };
 
-            let mut indices = bounds.iter();
-            let len = indices.len();
-            let Some(mut start) = indices.next() else {
-                return (0, Vec::new());
-            };
-            let mut prev = start;
-            let mut runs = Vec::new();
-            for idx in indices {
-                if idx == prev + 1 {
-                    prev = idx;
-                } else {
-                    runs.push((start, prev + 1));
-                    start = idx;
-                    prev = idx;
-                }
-            }
-            runs.push((start, prev + 1));
-            (len, runs)
+        let selection = [
+            info.first()
+                .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
+            info.get(1)
+                .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
+        ];
+
+        if selection.iter().all(SelectInfoElem::is_full) {
+            return Self::read(container);
         }
 
-        let data_type = container.encoding_type()?;
+        let shape = Self::get_shape(container)?;
+        let major_axis = if let DataType::CsrMatrix { .. } = data_type {
+            0
+        } else {
+            1
+        };
+        let minor_axis = 1 - major_axis;
+        let major_bounds = SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis])?;
+        let (major_len, runs) = contiguous_runs(&major_bounds);
+        let minor_len = shape[minor_axis];
 
-        match data_type {
-            DataType::CsrMatrix { .. } | DataType::CscMatrix { .. } => {
-                let selection = [
-                    info.first()
-                        .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
-                    info.get(1)
-                        .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
-                ];
-
-                if selection.iter().all(SelectInfoElem::is_full) {
-                    return Self::read(container);
-                }
-
-                let shape = Self::get_shape(container)?;
-                let major_axis = if let DataType::CsrMatrix { .. } = data_type {
-                    0
-                } else {
-                    1
-                };
-                let minor_axis = 1 - major_axis;
-                let major_bounds =
-                    SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis])?;
-                let (major_len, runs) = contiguous_runs(&major_bounds);
-                let minor_len = shape[minor_axis];
-
-                let res = if runs.is_empty() {
-                    if major_axis == 0 {
-                        CsMatI::try_new((0, minor_len), vec![0], Vec::new(), Vec::new())
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
-                    } else {
-                        CsMatI::try_new_csc((minor_len, 0), vec![0], Vec::new(), Vec::new())
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
-                    }
-                } else {
-                    type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
-
-                    let group = container.as_group()?;
-                    let indptr_ds = group.open_dataset("indptr")?;
-                    let data_ds = group.open_dataset("data")?;
-                    let indices_ds = group.open_dataset("indices")?;
-
-                    let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
-                        .par_iter()
-                        .map(|&(start, end)| {
-                            let indptr = read_indices_slice::<B, _, u64, _>(
-                                &indptr_ds,
-                                &[SelectInfoElem::from(start..end + 1)],
-                            )?;
-                            let nnz_start = to_usize(indptr[0]);
-                            let nnz_end = to_usize(*indptr.last().context("empty indptr")?);
-                            let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
-                            let (data, indices) = rayon::join(
-                                || {
-                                    data_ds
-                                        .read_array_slice::<N, _, Ix1>(&nnz_slice)
-                                        .map(|x| x.into_raw_vec_and_offset().0)
-                                },
-                                || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),
-                            );
-                            Ok((indptr, indices?, data?))
-                        })
-                        .collect();
-                    let run_parts: Vec<(Vec<u64>, Vec<T>, Vec<N>)> =
-                        run_results.into_iter().collect::<anyhow::Result<_>>()?;
-
-                    let total_nnz: usize =
-                        run_parts.iter().map(|(_, indices, _)| indices.len()).sum();
-                    let mut new_indptr = Vec::with_capacity(major_len + 1);
-                    let mut new_indices = Vec::with_capacity(total_nnz);
-                    let mut new_data = Vec::with_capacity(total_nnz);
-                    let mut current_nnz = 0_u64;
-                    new_indptr.push(0);
-
-                    for (indptr, indices, data) in run_parts {
-                        let base = indptr[0];
-                        for offset in &indptr[1..] {
-                            new_indptr.push(current_nnz + offset - base);
-                        }
-                        current_nnz += indptr.last().copied().unwrap_or(base) - base;
-                        new_indices.extend(indices);
-                        new_data.extend(data);
-                    }
-
-                    if major_axis == 0 {
-                        CsMatI::try_new((major_len, minor_len), new_indptr, new_indices, new_data)
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
-                    } else {
-                        CsMatI::try_new_csc(
-                            (minor_len, major_len),
-                            new_indptr,
-                            new_indices,
-                            new_data,
-                        )
-                        .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
-                    }
-                };
-
-                if selection[minor_axis].is_full() {
-                    Ok(res)
-                } else {
-                    let mut minor_only = [SelectInfoElem::full(), SelectInfoElem::full()];
-                    minor_only[minor_axis] = selection[minor_axis].clone();
-                    res.try_select(&minor_only)
-                }
+        let res = if runs.is_empty() {
+            if major_axis == 0 {
+                CsMatI::try_new((0, minor_len), vec![0], Vec::new(), Vec::new())
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
+            } else {
+                CsMatI::try_new_csc((minor_len, 0), vec![0], Vec::new(), Vec::new())
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
             }
-            _ => bail!("Cannot read sparse matrix from group."),
+        } else {
+            type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
+
+            let group = container.as_group()?;
+            let indptr_ds = group.open_dataset("indptr")?;
+            let data_ds = group.open_dataset("data")?;
+            let indices_ds = group.open_dataset("indices")?;
+
+            let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
+                .par_iter()
+                .map(|&(start, end)| {
+                    let indptr = read_indices_slice::<B, _, u64, _>(
+                        &indptr_ds,
+                        &[SelectInfoElem::from(start..end + 1)],
+                    )?;
+                    let nnz_start = to_usize(indptr[0]);
+                    let nnz_end = to_usize(*indptr.last().context("empty indptr")?);
+                    let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
+                    let (data, indices) = rayon::join(
+                        || {
+                            data_ds
+                                .read_array_slice::<N, _, Ix1>(&nnz_slice)
+                                .map(|x| x.into_raw_vec_and_offset().0)
+                        },
+                        || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),
+                    );
+                    Ok((indptr, indices?, data?))
+                })
+                .collect();
+            let run_parts: Vec<(Vec<u64>, Vec<T>, Vec<N>)> =
+                run_results.into_iter().collect::<anyhow::Result<_>>()?;
+
+            let total_nnz: usize = run_parts.iter().map(|(_, indices, _)| indices.len()).sum();
+            let mut new_indptr = Vec::with_capacity(major_len + 1);
+            let mut new_indices = Vec::with_capacity(total_nnz);
+            let mut new_data = Vec::with_capacity(total_nnz);
+            let mut current_nnz = 0_u64;
+            new_indptr.push(0);
+
+            for (indptr, indices, data) in run_parts {
+                let base = indptr[0];
+                for offset in &indptr[1..] {
+                    new_indptr.push(current_nnz + offset - base);
+                }
+                current_nnz += indptr.last().copied().unwrap_or(base) - base;
+                new_indices.extend(indices);
+                new_data.extend(data);
+            }
+
+            if major_axis == 0 {
+                CsMatI::try_new((major_len, minor_len), new_indptr, new_indices, new_data)
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
+            } else {
+                CsMatI::try_new_csc((minor_len, major_len), new_indptr, new_indices, new_data)
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
+            }
+        };
+
+        if selection[minor_axis].is_full() {
+            Ok(res)
+        } else {
+            let mut minor_only = [SelectInfoElem::full(), SelectInfoElem::full()];
+            minor_only[minor_axis] = selection[minor_axis].clone();
+            res.try_select(&minor_only)
         }
     }
+}
+
+fn contiguous_runs(bounds: &SelectInfoElemBounds<'_>) -> (usize, Vec<(usize, usize)>) {
+    if let SelectInfoElemBounds::Slice(slice) = bounds
+        && slice.step == 1
+    {
+        let len = slice.end - slice.start;
+        let runs = if len == 0 {
+            Vec::new()
+        } else {
+            vec![(slice.start, slice.end)]
+        };
+        return (len, runs);
+    }
+
+    let mut indices = bounds.iter();
+    let len = indices.len();
+    let Some(mut start) = indices.next() else {
+        return (0, Vec::new());
+    };
+    let mut prev = start;
+    let mut runs = Vec::new();
+    for idx in indices {
+        if idx == prev + 1 {
+            prev = idx;
+        } else {
+            runs.push((start, prev + 1));
+            start = idx;
+            prev = idx;
+        }
+    }
+    runs.push((start, prev + 1));
+    (len, runs)
 }
 
 impl<N: BackendData, T: BackendData + SpIndex> WritableArray for &CsMatI<N, T, u64> {}
