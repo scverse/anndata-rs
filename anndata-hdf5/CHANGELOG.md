@@ -12,16 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - [**breaking**] rename `ArrayElemOp::iter` to `chunks`; clippy pedantic ([#87](https://github.com/scverse/anndata-rs/pull/87))
+  - 32-bit targets are no longer built
 
 ### Fixed
 
 - remove many possible crashes ([#83](https://github.com/scverse/anndata-rs/pull/83))
+  - `concat`, `MMReader`, `AnnDataSet`, HDF5/Zarr I/O and Python bindings return errors instead of panicking
+  - `concat` aligns layers to the joined variables and writes obsp block-diagonally
 - reading and selection regressions from #73 ([#81](https://github.com/scverse/anndata-rs/pull/81))
+  - broken CSR files (out-of-bounds indices, bad `indptr`) are rejected again
+  - HDF5 index selections read one hyperslab per axis instead of one point per element
+  - selections with fewer axes than the array, negative steps and 8-bit sparse indices work again
 - write narrowed index types again, write per shard/chunk ([#78](https://github.com/scverse/anndata-rs/pull/78))
+  - sparse indices are written as i32 or i64, whichever fits
+  - writes go one shard (Zarr) or chunk (HDF5) at a time: faster, less memory
 
 ### Other
 
 - [**breaking**] no panic ([#85](https://github.com/scverse/anndata-rs/pull/85))
+  - `AnnDataOp` getters, collection ops, chunk iteration and `Slot::inner` return `Result`
+  - selections are validated up front (`SelectInfoBounds::new`, `Selectable::try_select`)
+  - slices clamp to the axis like in Python (`a[90:1000]` on 100 rows → 10 rows)
 
 ## [0.6.0](https://github.com/scverse/anndata-rs/compare/anndata-hdf5-v0.5.6...anndata-hdf5-v0.6.0) - 2026-12-17
 
