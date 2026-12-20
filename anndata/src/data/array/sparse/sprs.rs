@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use anyhow::{Context, bail};
 use itertools::Itertools;
@@ -288,6 +289,90 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
     }
 }
 
+/// Source nonzero ranges of the selected major slots, in output order.
+fn slot_ranges<'a>(
+    indptr: &'a [u64],
+    major_bounds: &'a SelectInfoElemBounds,
+) -> impl Iterator<Item = Range<usize>> + 'a {
+    (0..major_bounds.len()).map(move |i| {
+        let slot = major_bounds.index(i);
+        to_usize(indptr[slot])..to_usize(indptr[slot + 1])
+    })
+}
+
+/// Builds the output arrays, calling `emit` once per selected slot to append
+/// that slot's entries; `capacity` sizes the index and data buffers.
+fn build_compressed<T, N>(
+    indptr: &[u64],
+    major_bounds: &SelectInfoElemBounds,
+    capacity: usize,
+    mut emit: impl FnMut(Range<usize>, &mut Vec<T>, &mut Vec<N>),
+) -> (Vec<u64>, Vec<T>, Vec<N>) {
+    let mut new_indptr = Vec::with_capacity(major_bounds.len() + 1);
+    new_indptr.push(0u64);
+    let mut new_indices = Vec::with_capacity(capacity);
+    let mut new_data = Vec::with_capacity(capacity);
+    for range in slot_ranges(indptr, major_bounds) {
+        emit(range, &mut new_indices, &mut new_data);
+        new_indptr.push(new_indices.len() as u64);
+    }
+    shrink_if_slack(&mut new_indices);
+    shrink_if_slack(&mut new_data);
+    (new_indptr, new_indices, new_data)
+}
+
+/// Selects along the minor axis through a lookup from an original minor
+/// index to its output position(s).
+///
+/// Generic over `positions` so each [`MinorLookup`] variant gets its own
+/// monomorphised loop. A monotonic selection (`sorted`) emits already-sorted
+/// runs; otherwise each slot is gathered into a workspace and sorted.
+fn select_by_lookup<N, T, I>(
+    indptr: &[u64],
+    indices: &[T],
+    data: &[N],
+    major_bounds: &SelectInfoElemBounds,
+    capacity: usize,
+    sorted: bool,
+    positions: impl Fn(usize) -> I,
+) -> (Vec<u64>, Vec<T>, Vec<N>)
+where
+    N: BackendData,
+    T: SpIndex,
+    I: IntoIterator<Item = usize>,
+{
+    let mut workspace: Vec<(usize, N)> = Vec::new();
+    build_compressed(
+        indptr,
+        major_bounds,
+        capacity,
+        |range, new_indices, new_data| {
+            if sorted {
+                for j in range {
+                    for pos in positions(indices[j].index()) {
+                        new_indices.push(SpIndex::from_usize(pos));
+                        new_data.push(data[j].clone());
+                    }
+                }
+            } else {
+                workspace.clear();
+                for j in range {
+                    workspace.extend(
+                        positions(indices[j].index())
+                            .into_iter()
+                            .map(|pos| (pos, data[j].clone())),
+                    );
+                }
+                workspace.sort_unstable_by_key(|x| x.0);
+                for (pos, val) in workspace.drain(..) {
+                    new_indices.push(SpIndex::from_usize(pos));
+                    new_data.push(val);
+                }
+            }
+        },
+    )
+}
+
 /// Selects along the major (outer) and minor (inner) axes of a compressed
 /// matrix, returning the raw arrays for the result.
 ///
@@ -306,32 +391,22 @@ where
     N: BackendData,
     T: BackendData + SpIndex + ToPrimitive,
 {
-    let n_major = major_bounds.len();
-    let mut new_indptr = Vec::with_capacity(n_major + 1);
-    new_indptr.push(0u64);
-
     // Exact nonzero count across the selected slots. Doubles as the allocation
     // size for whole-slot selections and as the amortisation budget for the
     // dense lookup table.
-    let nnz_scanned: usize = (0..n_major)
-        .map(|i| {
-            let slot = major_bounds.index(i);
-            to_usize(indptr[slot + 1] - indptr[slot])
-        })
-        .sum();
+    let nnz_scanned: usize = slot_ranges(indptr, major_bounds).map(|r| r.len()).sum();
 
     // Whole slots: copy each selected run verbatim.
     if minor_bounds.is_full(minor_dim) {
-        let mut new_indices = Vec::with_capacity(nnz_scanned);
-        let mut new_data = Vec::with_capacity(nnz_scanned);
-        for i in 0..n_major {
-            let slot = major_bounds.index(i);
-            let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
-            new_indices.extend_from_slice(&indices[start..end]);
-            new_data.extend_from_slice(&data[start..end]);
-            new_indptr.push(new_indices.len() as u64);
-        }
-        return (new_indptr, new_indices, new_data);
+        return build_compressed(
+            indptr,
+            major_bounds,
+            nnz_scanned,
+            |range, new_indices, new_data| {
+                new_indices.extend_from_slice(&indices[range.clone()]);
+                new_data.extend_from_slice(&data[range]);
+            },
+        );
     }
 
     // Contiguous ascending range: the minor indices within a slot are sorted, so
@@ -341,108 +416,50 @@ where
     {
         let (lo, hi) = (range.start, range.end);
         let estimate = estimate_output_nnz(nnz_scanned, hi.saturating_sub(lo), minor_dim);
-        let mut new_indices = Vec::with_capacity(estimate);
-        let mut new_data = Vec::with_capacity(estimate);
-        for i in 0..n_major {
-            let slot = major_bounds.index(i);
-            let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
-            let run = &indices[start..end];
-            let from = start + run.partition_point(|x| x.index() < lo);
-            let to = start + run.partition_point(|x| x.index() < hi);
-            new_indices.extend(
-                indices[from..to]
-                    .iter()
-                    .map(|x| -> T { SpIndex::from_usize(x.index() - lo) }),
-            );
-            new_data.extend_from_slice(&data[from..to]);
-            new_indptr.push(new_indices.len() as u64);
-        }
-        shrink_if_slack(&mut new_indices);
-        shrink_if_slack(&mut new_data);
-        return (new_indptr, new_indices, new_data);
+        return build_compressed(
+            indptr,
+            major_bounds,
+            estimate,
+            |slot, new_indices, new_data| {
+                let run = &indices[slot.clone()];
+                let from = slot.start + run.partition_point(|x| x.index() < lo);
+                let to = slot.start + run.partition_point(|x| x.index() < hi);
+                new_indices.extend(
+                    indices[from..to]
+                        .iter()
+                        .map(|x| -> T { SpIndex::from_usize(x.index() - lo) }),
+                );
+                new_data.extend_from_slice(&data[from..to]);
+            },
+        );
     }
 
-    let lookup = MinorLookup::build(minor_bounds, minor_dim, nnz_scanned);
-    let is_monotonic = minor_bounds.is_monotonic();
     let estimate = estimate_output_nnz(nnz_scanned, minor_bounds.len(), minor_dim);
-    let mut new_indices = Vec::with_capacity(estimate);
-    let mut new_data = Vec::with_capacity(estimate);
-
-    match &lookup {
-        MinorLookup::Dense(table) => {
-            // At most one output per source nonzero, so a monotonic selection
-            // emits already-sorted runs and needs no workspace at all.
-            if is_monotonic {
-                for i in 0..n_major {
-                    let slot = major_bounds.index(i);
-                    let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
-                    for j in start..end {
-                        let pos = table[indices[j].index()];
-                        if pos != NOT_SELECTED {
-                            new_indices.push(SpIndex::from_usize(pos as usize));
-                            new_data.push(data[j].clone());
-                        }
-                    }
-                    new_indptr.push(new_indices.len() as u64);
-                }
-            } else {
-                let mut workspace: Vec<(u32, N)> = Vec::new();
-                for i in 0..n_major {
-                    let slot = major_bounds.index(i);
-                    let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
-                    workspace.clear();
-                    for j in start..end {
-                        let pos = table[indices[j].index()];
-                        if pos != NOT_SELECTED {
-                            workspace.push((pos, data[j].clone()));
-                        }
-                    }
-                    workspace.sort_unstable_by_key(|x| x.0);
-                    for (pos, val) in &workspace {
-                        new_indices.push(SpIndex::from_usize(*pos as usize));
-                        new_data.push(val.clone());
-                    }
-                    new_indptr.push(new_indices.len() as u64);
-                }
-            }
-        }
-        MinorLookup::Sparse(map) => {
-            let mut workspace: Vec<(usize, N)> = Vec::new();
-            for i in 0..n_major {
-                let slot = major_bounds.index(i);
-                let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
-                if is_monotonic {
-                    for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].index()) {
-                            for &pos in positions {
-                                new_indices.push(SpIndex::from_usize(pos));
-                                new_data.push(data[j].clone());
-                            }
-                        }
-                    }
-                } else {
-                    workspace.clear();
-                    for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].index()) {
-                            for &pos in positions {
-                                workspace.push((pos, data[j].clone()));
-                            }
-                        }
-                    }
-                    workspace.sort_unstable_by_key(|x| x.0);
-                    for (pos, val) in &workspace {
-                        new_indices.push(SpIndex::from_usize(*pos));
-                        new_data.push(val.clone());
-                    }
-                }
-                new_indptr.push(new_indices.len() as u64);
-            }
-        }
+    let sorted = minor_bounds.is_monotonic();
+    match MinorLookup::build(minor_bounds, minor_dim, nnz_scanned) {
+        // Duplicate-free, so at most one output per source nonzero.
+        MinorLookup::Dense(table) => select_by_lookup(
+            indptr,
+            indices,
+            data,
+            major_bounds,
+            estimate,
+            sorted,
+            |idx| {
+                let pos = table[idx];
+                (pos != NOT_SELECTED).then_some(pos as usize)
+            },
+        ),
+        MinorLookup::Sparse(map) => select_by_lookup(
+            indptr,
+            indices,
+            data,
+            major_bounds,
+            estimate,
+            sorted,
+            |idx| map.get(&idx).into_iter().flatten().copied(),
+        ),
     }
-
-    shrink_if_slack(&mut new_indices);
-    shrink_if_slack(&mut new_data);
-    (new_indptr, new_indices, new_data)
 }
 
 impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
