@@ -17,7 +17,6 @@ use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
-    ops::Deref,
     path::{Path, PathBuf},
 };
 
@@ -65,6 +64,10 @@ pub(crate) fn select_by_names(
 }
 
 /// Copy all items of an element collection.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "single-use views, can’t be `Copy` because of `Bound`"
+)]
 pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -> Result<()> {
     for item in src.iter_item::<Data>()? {
         let (key, data) = item?;
@@ -74,6 +77,10 @@ pub(crate) fn copy_uns(src: impl ElemCollectionOp, dst: impl ElemCollectionOp) -
 }
 
 /// Copy all arrays, selecting `select[i]` (if given) along axis `i`.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "single-use views, can’t be `Copy` because of `Bound`"
+)]
 pub(crate) fn copy_axis_arrays(
     src: impl AxisArraysOp,
     dst: impl AxisArraysOp,
@@ -112,7 +119,7 @@ pub(crate) fn copy_axis_arrays(
 ///     Default is `r+`.
 ///     If `'r'`, the file is opened in read-only mode.
 ///     If `'r+'`, the file is opened in read/write mode.
-///     If `None`, the AnnData object is read into memory.
+///     If `None`, the `AnnData` object is read into memory.
 /// backend: Literal['hdf5']
 #[pyfunction]
 #[pyo3(
@@ -141,9 +148,9 @@ pub fn read<'py>(
     Ok(adata)
 }
 
-/// Concatenates AnnData objects.
+/// Concatenates `AnnData` objects.
 ///
-/// When `file` is provided, this function saves the merged AnnData object on disk
+/// When `file` is provided, this function saves the merged `AnnData` object on disk
 /// in a streaming fashion. This is memory efficient and allows merging large datasets
 /// that do not fit into memory.
 ///
@@ -151,15 +158,15 @@ pub fn read<'py>(
 /// ----------
 ///
 /// adatas: list[AnnData]
-///     List of AnnData objects to concatenate.
+///     List of `AnnData` objects to concatenate.
 /// join: Literal['inner', 'outer']
-///     How to handle observations and variables that are not shared between all AnnData objects.
+///     How to handle observations and variables that are not shared between all `AnnData` objects.
 /// label: str | None
 ///     Column in axis annotation (i.e. .obs or .var) to place batch information in. If it’s None, no column is added.
 /// keys
 ///     Names for each object being added. These values are used for column values for label.
 /// file: Path | None
-///     If provided, the concatenated AnnData will be saved to this file.
+///     If provided, the concatenated `AnnData` will be saved to this file.
 /// backend: Literal['hdf5']
 ///     Backend to use for writing the output file.
 ///
@@ -167,7 +174,7 @@ pub fn read<'py>(
 /// -------
 ///
 /// AnnData
-///     The concatenated AnnData object.
+///     The concatenated `AnnData` object.
 ///
 /// See Also
 /// --------
@@ -182,20 +189,20 @@ pub fn concat<'py>(
     adatas: Vec<Py<PyAny>>,
     join: &str,
     label: Option<&str>,
-    keys: Option<Vec<String>>,
+    #[allow(clippy::needless_pass_by_value)] keys: Option<Vec<String>>,
     file: Option<PathBuf>,
     backend: Option<&str>,
 ) -> Result<Bound<'py, PyAny>> {
+    enum T<'a> {
+        H5(anndata::AnnData<H5>),
+        Py(PyAnnData<'a>),
+    }
+
     let join = match join {
         "inner" => JoinType::Inner,
         "outer" => JoinType::Outer,
         _ => bail!("Unknown join type: {join}"),
     };
-
-    enum T<'a> {
-        H5(anndata::AnnData<H5>),
-        Py(PyAnnData<'a>),
-    }
 
     let keys = keys.as_deref();
     let out = if let Some(file) = file {
@@ -221,9 +228,9 @@ pub fn concat<'py>(
                         .collect::<PyResult<Vec<_>>>()?;
                     let adatas = adatas
                         .iter()
-                        .map(|x| x.inner_ref::<H5>())
+                        .map(backed::AnnData::inner_ref::<H5>)
                         .collect::<Result<Vec<_>>>()?;
-                    let adatas: Vec<_> = adatas.iter().map(|x| x.deref()).collect();
+                    let adatas: Vec<_> = adatas.iter().map(|x| &**x).collect();
                     match &out {
                         T::H5(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
                         T::Py(out) => anndata::concat::concat(&adatas, join, label, keys, out)?,
@@ -308,9 +315,9 @@ pub fn read_mtx<'py>(
     }
 }
 
-/// Read AnnDataSet object.
+/// Read `AnnDataSet` object.
 ///
-/// Read AnnDataSet from .h5ads file. If the file paths stored in AnnDataSet
+/// Read `AnnDataSet` from .h5ads file. If the file paths stored in `AnnDataSet`
 /// object are relative paths, it will look for component .h5ad files in .h5ads file's parent directory.
 ///
 /// Parameters
@@ -318,7 +325,7 @@ pub fn read_mtx<'py>(
 /// filename: Path
 ///     File name.
 /// adata_files_update: Mapping[str, Path] | Path | None
-///     AnnDataSet internally stores links to component anndata files.
+///     `AnnDataSet` internally stores links to component anndata files.
 ///     You can find this information in `.uns['AnnDataSet']`.
 ///     These links may be invalid if the anndata files are moved to a different location.
 ///     This parameter provides a way to update the locations of component anndata files.

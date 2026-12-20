@@ -18,7 +18,7 @@ use polars::series::Series;
 use std::collections::HashMap;
 use std::ops::Index;
 
-impl<'a, T: BackendData, D> Element for ArrayView<'a, T, D> {
+impl<T: BackendData, D> Element for ArrayView<'_, T, D> {
     fn metadata(&self) -> MetaData {
         let encoding_type = match T::DTYPE {
             ScalarType::String => "string-array",
@@ -32,7 +32,7 @@ impl<'a, T: BackendData, D> Element for ArrayView<'a, T, D> {
     }
 }
 
-impl<'a, T: BackendData, D: Dimension> Writable for ArrayView<'a, T, D> {
+impl<T: BackendData, D: Dimension> Writable for ArrayView<'_, T, D> {
     fn write<B: Backend, G: GroupOp<B>>(
         &self,
         location: &G,
@@ -45,7 +45,7 @@ impl<'a, T: BackendData, D: Dimension> Writable for ArrayView<'a, T, D> {
     }
 }
 
-impl<'a, T, D: Dimension> HasShape for ArrayView<'a, T, D> {
+impl<T, D: Dimension> HasShape for ArrayView<'_, T, D> {
     fn shape(&self) -> Shape {
         self.shape().to_vec().into()
     }
@@ -83,7 +83,7 @@ impl<T, D: Dimension> HasShape for Array<T, D> {
 
 impl<T: BackendData, D: Dimension> Indexable for Array<T, D> {
     fn get(&self, index: &[usize]) -> Option<DynScalar> {
-        self.view().into_dyn().get(index).map(|x| x.as_dyn())
+        self.view().into_dyn().get(index).map(BackendData::as_dyn)
     }
 }
 
@@ -95,13 +95,16 @@ impl<T: Clone, D: Dimension> Selectable for Array<T, D> {
             .iter()
             .map(|x| match x {
                 SelectInfoElemBounds::Slice(slice) => Some(SliceInfoElem::from(*slice)),
-                _ => None,
+                SelectInfoElemBounds::Index(_) => None,
             })
             .collect::<Option<Vec<_>>>();
         if let Some(slices) = slices {
             arr.slice(slices.as_slice()).into_owned()
         } else {
-            let new_shape = select.iter().map(|x| x.len()).collect::<Vec<_>>();
+            let new_shape = select
+                .iter()
+                .map(SelectInfoElemBounds::len)
+                .collect::<Vec<_>>();
             ArrayD::from_shape_fn(new_shape, |idx| {
                 let new_idx: Vec<_> = (0..idx.ndim()).map(|i| select[i].index(idx[i])).collect();
                 arr.index(new_idx.as_slice()).clone()
@@ -145,9 +148,9 @@ impl<T: BackendData, D: Dimension> ReadableArray for Array<T, D> {
 
 impl<T: BackendData, D: Dimension> WritableArray for Array<T, D> {}
 impl<T: BackendData, D: Dimension> WritableArray for &Array<T, D> {}
-impl<'a, T: BackendData, D: Dimension> WritableArray for ArrayView<'a, T, D> {}
+impl<T: BackendData, D: Dimension> WritableArray for ArrayView<'_, T, D> {}
 
-/// CategoricalArrays store discrete values.
+/// `CategoricalArrays` store discrete values.
 /// These arrays encode the values as small width integers (codes), which map to
 /// the original label set (categories). Each entry in the codes array is the
 /// zero-based index of the encoded value in the categories array.
@@ -186,14 +189,13 @@ impl<'a> FromIterator<Option<&'a str>> for CategoricalArray {
             .into_iter()
             .map(|x| {
                 let str = x?.to_string();
-                let idx = match str_to_id.get(&str) {
-                    Some(v) => *v,
-                    None => {
-                        let v = counter;
-                        str_to_id.insert(str, v);
-                        counter += 1;
-                        v
-                    }
+                let idx = if let Some(v) = str_to_id.get(&str) {
+                    *v
+                } else {
+                    let v = counter;
+                    str_to_id.insert(str, v);
+                    counter += 1;
+                    v
                 };
                 Some(idx)
             })
@@ -229,7 +231,7 @@ impl Writable for CategoricalArray {
         self.metadata().save(&mut group)?;
 
         self.codes
-            .map(|x| x.map_or(-1, |x| x as i32))
+            .map(|x| x.map_or(-1, u32::cast_signed))
             .write(&group, "codes")?;
         self.categories.view().write(&group, "categories")?;
 
@@ -261,13 +263,20 @@ impl Selectable for CategoricalArray {
 
 impl WritableArray for CategoricalArray {}
 
+impl CategoricalArray {
+    /// Read `categories` from `group` and pair them with already-read `codes` (negative = missing).
+    fn read_with_codes<B: Backend>(group: &impl GroupOp<B>, codes: &ArrayD<i32>) -> Result<Self> {
+        let codes = codes.mapv(|x| u32::try_from(x).ok());
+        let categories = group.open_dataset("categories")?.read_array()?;
+        Ok(CategoricalArray { codes, categories })
+    }
+}
+
 impl Readable for CategoricalArray {
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
         let group = container.as_group()?;
-        let codes: ArrayD<i32> = group.open_dataset("codes")?.read_array_cast()?;
-        let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as u32) });
-        let categories = group.open_dataset("categories")?.read_array()?;
-        Ok(CategoricalArray { codes, categories })
+        let codes = group.open_dataset("codes")?.read_array_cast()?;
+        Self::read_with_codes(group, &codes)
     }
 }
 
@@ -284,10 +293,8 @@ impl ReadableArray for CategoricalArray {
         S: AsRef<SelectInfoElem>,
     {
         let group = container.as_group()?;
-        let codes: ArrayD<i32> = group.open_dataset("codes")?.read_array_slice(info)?;
-        let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as u32) });
-        let categories = group.open_dataset("categories")?.read_array()?;
-        Ok(CategoricalArray { codes, categories })
+        let codes = group.open_dataset("codes")?.read_array_slice(info)?;
+        Self::read_with_codes(group, &codes)
     }
 }
 

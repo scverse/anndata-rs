@@ -164,6 +164,7 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Selectable
 }
 
 impl<T: SpIndex + num::Integer + num::FromPrimitive> DynSparseMatrix<T> {
+    #[must_use]
     pub fn is_csr(&self) -> bool {
         crate::macros::dyn_map_fun!(self, DynSparseMatrix, is_csr)
     }
@@ -173,9 +174,7 @@ impl<T: BackendData + SpIndex + num::Integer + num::FromPrimitive> Indexable
     for DynSparseMatrix<T>
 {
     fn get(&self, index: &[usize]) -> Option<DynScalar> {
-        if index.len() != 2 {
-            panic!("index must have length 2");
-        }
+        assert!(index.len() == 2, "index must have length 2");
         macro_rules! fun {
             ($variant:ident, $data:expr) => {
                 $data.get(index[0], index[1]).map(|v| v.as_dyn())
@@ -360,6 +359,7 @@ impl ArrayArithmetic for DynIndSparseMatrix {
 }
 
 impl DynIndSparseMatrix {
+    #[must_use]
     pub fn is_csr(&self) -> bool {
         crate::macros::dyn_index_map_fun!(self, DynIndSparseMatrix, is_csr)
     }
@@ -421,7 +421,7 @@ pub fn vec_usize_to_u64(v: Vec<usize>) -> Vec<u64> {
         use std::mem::ManuallyDrop;
 
         let mut v = ManuallyDrop::new(v);
-        Vec::from_raw_parts(v.as_mut_ptr() as *mut u64, v.len(), v.capacity())
+        Vec::from_raw_parts(v.as_mut_ptr().cast::<u64>(), v.len(), v.capacity())
     }
 
     #[cfg(not(target_pointer_width = "64"))]
@@ -516,10 +516,11 @@ impl_tryfrom_dynind_to_dynsparse!(i16, I16, i32, I32, i64, I64, u16, U16, u32, U
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::utils::to_usize;
 
     fn csr<T>(vals: Vec<T>) -> CsMatI<T, u64, u64> {
         let n = vals.len() as u64;
-        CsMatI::new((1, n as usize), vec![0, n], (0..n).collect(), vals)
+        CsMatI::new((1, to_usize(n)), vec![0, n], (0..n).collect(), vals)
     }
 
     #[test]

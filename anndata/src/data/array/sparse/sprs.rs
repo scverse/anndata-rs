@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use anyhow::{Context, bail};
 use itertools::Itertools;
@@ -7,6 +8,7 @@ use num::ToPrimitive;
 use rayon::prelude::*;
 use sprs::{CompressedStorage, CsMatI, SpIndex};
 
+use crate::data::utils::to_usize;
 use crate::{
     HasShape, Readable, ReadableArray, Selectable, Writable, WritableArray,
     backend::{
@@ -104,12 +106,12 @@ fn try_new_checked_parallel<N, T: SpIndex>(
         bail!("indptr must start at 0");
     }
     let nnz = indptr[indptr.len() - 1];
-    if nnz as usize != indices.len() {
+    if to_usize(nnz) != indices.len() {
         bail!("indices length and indptr nnz do not match");
     }
 
     indptr.par_windows(2).try_for_each(|range| {
-        let (start, end) = (range[0] as usize, range[1] as usize);
+        let (start, end) = (to_usize(range[0]), to_usize(range[1]));
         let mut prev = None;
         for &idx in &indices[start..end] {
             let idx_usize = idx
@@ -200,7 +202,10 @@ impl MinorLookup {
                     duplicated = true;
                     break;
                 }
-                table[idx] = pos as u32;
+                #[allow(clippy::cast_possible_truncation, reason = "sel_len < NOT_SELECTED")]
+                {
+                    table[idx] = pos as u32;
+                }
             }
             if !duplicated {
                 return Self::Dense(table);
@@ -268,12 +273,12 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
     );
     assert_eq!(indptr[0], 0, "indptr must start at 0");
     assert_eq!(
-        *indptr.last().expect("indptr length was checked") as usize,
+        to_usize(*indptr.last().expect("indptr length was checked")),
         indices.len(),
         "indptr must end at nnz"
     );
     for slot in 0..n_major {
-        let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
+        let (start, end) = (to_usize(indptr[slot]), to_usize(indptr[slot + 1]));
         assert!(start <= end, "indptr must be non-decreasing");
         let mut prev: Option<usize> = None;
         for idx in &indices[start..end] {
@@ -285,6 +290,90 @@ fn assert_valid_compressed<T: SpIndex + ToPrimitive>(
             prev = Some(idx);
         }
     }
+}
+
+/// Source nonzero ranges of the selected major slots, in output order.
+fn slot_ranges<'a>(
+    indptr: &'a [u64],
+    major_bounds: &'a SelectInfoElemBounds,
+) -> impl Iterator<Item = Range<usize>> + 'a {
+    (0..major_bounds.len()).map(move |i| {
+        let slot = major_bounds.index(i);
+        to_usize(indptr[slot])..to_usize(indptr[slot + 1])
+    })
+}
+
+/// Builds the output arrays, calling `emit` once per selected slot to append
+/// that slot's entries; `capacity` sizes the index and data buffers.
+fn build_compressed<T, N>(
+    indptr: &[u64],
+    major_bounds: &SelectInfoElemBounds,
+    capacity: usize,
+    mut emit: impl FnMut(Range<usize>, &mut Vec<T>, &mut Vec<N>),
+) -> (Vec<u64>, Vec<T>, Vec<N>) {
+    let mut new_indptr = Vec::with_capacity(major_bounds.len() + 1);
+    new_indptr.push(0u64);
+    let mut new_indices = Vec::with_capacity(capacity);
+    let mut new_data = Vec::with_capacity(capacity);
+    for range in slot_ranges(indptr, major_bounds) {
+        emit(range, &mut new_indices, &mut new_data);
+        new_indptr.push(new_indices.len() as u64);
+    }
+    shrink_if_slack(&mut new_indices);
+    shrink_if_slack(&mut new_data);
+    (new_indptr, new_indices, new_data)
+}
+
+/// Selects along the minor axis through a lookup from an original minor
+/// index to its output position(s).
+///
+/// Generic over `positions` so each [`MinorLookup`] variant gets its own
+/// monomorphised loop. A monotonic selection (`sorted`) emits already-sorted
+/// runs; otherwise each slot is gathered into a workspace and sorted.
+fn select_by_lookup<N, T, I>(
+    indptr: &[u64],
+    indices: &[T],
+    data: &[N],
+    major_bounds: &SelectInfoElemBounds,
+    capacity: usize,
+    sorted: bool,
+    positions: impl Fn(usize) -> I,
+) -> (Vec<u64>, Vec<T>, Vec<N>)
+where
+    N: BackendData,
+    T: SpIndex,
+    I: IntoIterator<Item = usize>,
+{
+    let mut workspace: Vec<(usize, N)> = Vec::new();
+    build_compressed(
+        indptr,
+        major_bounds,
+        capacity,
+        |range, new_indices, new_data| {
+            if sorted {
+                for j in range {
+                    for pos in positions(indices[j].index()) {
+                        new_indices.push(SpIndex::from_usize(pos));
+                        new_data.push(data[j].clone());
+                    }
+                }
+            } else {
+                workspace.clear();
+                for j in range {
+                    workspace.extend(
+                        positions(indices[j].index())
+                            .into_iter()
+                            .map(|pos| (pos, data[j].clone())),
+                    );
+                }
+                workspace.sort_unstable_by_key(|x| x.0);
+                for (pos, val) in workspace.drain(..) {
+                    new_indices.push(SpIndex::from_usize(pos));
+                    new_data.push(val);
+                }
+            }
+        },
+    )
 }
 
 /// Selects along the major (outer) and minor (inner) axes of a compressed
@@ -305,32 +394,22 @@ where
     N: BackendData,
     T: BackendData + SpIndex + ToPrimitive,
 {
-    let n_major = major_bounds.len();
-    let mut new_indptr = Vec::with_capacity(n_major + 1);
-    new_indptr.push(0u64);
-
     // Exact nonzero count across the selected slots. Doubles as the allocation
     // size for whole-slot selections and as the amortisation budget for the
     // dense lookup table.
-    let nnz_scanned: usize = (0..n_major)
-        .map(|i| {
-            let slot = major_bounds.index(i);
-            (indptr[slot + 1] - indptr[slot]) as usize
-        })
-        .sum();
+    let nnz_scanned: usize = slot_ranges(indptr, major_bounds).map(|r| r.len()).sum();
 
     // Whole slots: copy each selected run verbatim.
     if minor_bounds.is_full(minor_dim) {
-        let mut new_indices = Vec::with_capacity(nnz_scanned);
-        let mut new_data = Vec::with_capacity(nnz_scanned);
-        for i in 0..n_major {
-            let slot = major_bounds.index(i);
-            let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
-            new_indices.extend_from_slice(&indices[start..end]);
-            new_data.extend_from_slice(&data[start..end]);
-            new_indptr.push(new_indices.len() as u64);
-        }
-        return (new_indptr, new_indices, new_data);
+        return build_compressed(
+            indptr,
+            major_bounds,
+            nnz_scanned,
+            |range, new_indices, new_data| {
+                new_indices.extend_from_slice(&indices[range.clone()]);
+                new_data.extend_from_slice(&data[range]);
+            },
+        );
     }
 
     // Contiguous ascending range: the minor indices within a slot are sorted, so
@@ -340,108 +419,50 @@ where
     {
         let (lo, hi) = (range.start, range.end);
         let estimate = estimate_output_nnz(nnz_scanned, hi.saturating_sub(lo), minor_dim);
-        let mut new_indices = Vec::with_capacity(estimate);
-        let mut new_data = Vec::with_capacity(estimate);
-        for i in 0..n_major {
-            let slot = major_bounds.index(i);
-            let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
-            let run = &indices[start..end];
-            let from = start + run.partition_point(|x| x.index() < lo);
-            let to = start + run.partition_point(|x| x.index() < hi);
-            new_indices.extend(
-                indices[from..to]
-                    .iter()
-                    .map(|x| -> T { SpIndex::from_usize(x.index() - lo) }),
-            );
-            new_data.extend_from_slice(&data[from..to]);
-            new_indptr.push(new_indices.len() as u64);
-        }
-        shrink_if_slack(&mut new_indices);
-        shrink_if_slack(&mut new_data);
-        return (new_indptr, new_indices, new_data);
+        return build_compressed(
+            indptr,
+            major_bounds,
+            estimate,
+            |slot, new_indices, new_data| {
+                let run = &indices[slot.clone()];
+                let from = slot.start + run.partition_point(|x| x.index() < lo);
+                let to = slot.start + run.partition_point(|x| x.index() < hi);
+                new_indices.extend(
+                    indices[from..to]
+                        .iter()
+                        .map(|x| -> T { SpIndex::from_usize(x.index() - lo) }),
+                );
+                new_data.extend_from_slice(&data[from..to]);
+            },
+        );
     }
 
-    let lookup = MinorLookup::build(minor_bounds, minor_dim, nnz_scanned);
-    let is_monotonic = minor_bounds.is_monotonic();
     let estimate = estimate_output_nnz(nnz_scanned, minor_bounds.len(), minor_dim);
-    let mut new_indices = Vec::with_capacity(estimate);
-    let mut new_data = Vec::with_capacity(estimate);
-
-    match &lookup {
-        MinorLookup::Dense(table) => {
-            // At most one output per source nonzero, so a monotonic selection
-            // emits already-sorted runs and needs no workspace at all.
-            if is_monotonic {
-                for i in 0..n_major {
-                    let slot = major_bounds.index(i);
-                    let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
-                    for j in start..end {
-                        let pos = table[indices[j].index()];
-                        if pos != NOT_SELECTED {
-                            new_indices.push(SpIndex::from_usize(pos as usize));
-                            new_data.push(data[j].clone());
-                        }
-                    }
-                    new_indptr.push(new_indices.len() as u64);
-                }
-            } else {
-                let mut workspace: Vec<(u32, N)> = Vec::new();
-                for i in 0..n_major {
-                    let slot = major_bounds.index(i);
-                    let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
-                    workspace.clear();
-                    for j in start..end {
-                        let pos = table[indices[j].index()];
-                        if pos != NOT_SELECTED {
-                            workspace.push((pos, data[j].clone()));
-                        }
-                    }
-                    workspace.sort_unstable_by_key(|x| x.0);
-                    for (pos, val) in &workspace {
-                        new_indices.push(SpIndex::from_usize(*pos as usize));
-                        new_data.push(val.clone());
-                    }
-                    new_indptr.push(new_indices.len() as u64);
-                }
-            }
-        }
-        MinorLookup::Sparse(map) => {
-            let mut workspace: Vec<(usize, N)> = Vec::new();
-            for i in 0..n_major {
-                let slot = major_bounds.index(i);
-                let (start, end) = (indptr[slot] as usize, indptr[slot + 1] as usize);
-                if is_monotonic {
-                    for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].index()) {
-                            for &pos in positions {
-                                new_indices.push(SpIndex::from_usize(pos));
-                                new_data.push(data[j].clone());
-                            }
-                        }
-                    }
-                } else {
-                    workspace.clear();
-                    for j in start..end {
-                        if let Some(positions) = map.get(&indices[j].index()) {
-                            for &pos in positions {
-                                workspace.push((pos, data[j].clone()));
-                            }
-                        }
-                    }
-                    workspace.sort_unstable_by_key(|x| x.0);
-                    for (pos, val) in &workspace {
-                        new_indices.push(SpIndex::from_usize(*pos));
-                        new_data.push(val.clone());
-                    }
-                }
-                new_indptr.push(new_indices.len() as u64);
-            }
-        }
+    let sorted = minor_bounds.is_monotonic();
+    match MinorLookup::build(minor_bounds, minor_dim, nnz_scanned) {
+        // Duplicate-free, so at most one output per source nonzero.
+        MinorLookup::Dense(table) => select_by_lookup(
+            indptr,
+            indices,
+            data,
+            major_bounds,
+            estimate,
+            sorted,
+            |idx| {
+                let pos = table[idx];
+                (pos != NOT_SELECTED).then_some(pos as usize)
+            },
+        ),
+        MinorLookup::Sparse(map) => select_by_lookup(
+            indptr,
+            indices,
+            data,
+            major_bounds,
+            estimate,
+            sorted,
+            |idx| map.get(&idx).into_iter().flatten().copied(),
+        ),
     }
-
-    shrink_if_slack(&mut new_indices);
-    shrink_if_slack(&mut new_data);
-    (new_indptr, new_indices, new_data)
 }
 
 impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num::FromPrimitive>
@@ -657,7 +678,7 @@ impl<N: BackendData, T: BackendData + SpIndex + num::FromPrimitive> Readable for
         };
         try_new_checked_parallel(
             storage,
-            (shape[0] as usize, shape[1] as usize),
+            (to_usize(shape[0]), to_usize(shape[1])),
             indptr?,
             indices?,
             data?,
@@ -687,150 +708,140 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
         S: AsRef<crate::data::SelectInfoElem>,
         Self: Sized,
     {
-        fn contiguous_runs(bounds: &SelectInfoElemBounds<'_>) -> (usize, Vec<(usize, usize)>) {
-            if let SelectInfoElemBounds::Slice(slice) = bounds
-                && slice.step == 1
-            {
-                let len = slice.end - slice.start;
-                let runs = if len == 0 {
-                    Vec::new()
-                } else {
-                    vec![(slice.start, slice.end)]
-                };
-                return (len, runs);
-            }
+        let data_type = container.encoding_type()?;
+        let (DataType::CsrMatrix { .. } | DataType::CscMatrix { .. }) = data_type else {
+            bail!("Cannot read sparse matrix from group.")
+        };
 
-            let mut indices = bounds.iter();
-            let len = indices.len();
-            let Some(mut start) = indices.next() else {
-                return (0, Vec::new());
-            };
-            let mut prev = start;
-            let mut runs = Vec::new();
-            for idx in indices {
-                if idx == prev + 1 {
-                    prev = idx;
-                } else {
-                    runs.push((start, prev + 1));
-                    start = idx;
-                    prev = idx;
-                }
-            }
-            runs.push((start, prev + 1));
-            (len, runs)
+        let selection = [
+            info.first()
+                .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
+            info.get(1)
+                .map_or_else(SelectInfoElem::full, |x| x.as_ref().clone()),
+        ];
+
+        if selection.iter().all(SelectInfoElem::is_full) {
+            return Self::read(container);
         }
 
-        let data_type = container.encoding_type()?;
+        let shape = Self::get_shape(container)?;
+        let major_axis = if let DataType::CsrMatrix { .. } = data_type {
+            0
+        } else {
+            1
+        };
+        let minor_axis = 1 - major_axis;
+        let major_bounds = SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis])?;
+        let (major_len, runs) = contiguous_runs(&major_bounds);
+        let minor_len = shape[minor_axis];
 
-        match data_type {
-            DataType::CsrMatrix { .. } | DataType::CscMatrix { .. } => {
-                let selection = [
-                    info.first()
-                        .map(|x| x.as_ref().clone())
-                        .unwrap_or_else(SelectInfoElem::full),
-                    info.get(1)
-                        .map(|x| x.as_ref().clone())
-                        .unwrap_or_else(SelectInfoElem::full),
-                ];
-
-                if selection.iter().all(SelectInfoElem::is_full) {
-                    return Self::read(container);
-                }
-
-                let shape = Self::get_shape(container)?;
-                let major_axis = if let DataType::CsrMatrix { .. } = data_type {
-                    0
-                } else {
-                    1
-                };
-                let minor_axis = 1 - major_axis;
-                let major_bounds =
-                    SelectInfoElemBounds::new(&selection[major_axis], shape[major_axis])?;
-                let (major_len, runs) = contiguous_runs(&major_bounds);
-                let minor_len = shape[minor_axis];
-
-                let res = if runs.is_empty() {
-                    if major_axis == 0 {
-                        CsMatI::try_new((0, minor_len), vec![0], Vec::new(), Vec::new())
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
-                    } else {
-                        CsMatI::try_new_csc((minor_len, 0), vec![0], Vec::new(), Vec::new())
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
-                    }
-                } else {
-                    let group = container.as_group()?;
-                    let indptr_ds = group.open_dataset("indptr")?;
-                    let data_ds = group.open_dataset("data")?;
-                    let indices_ds = group.open_dataset("indices")?;
-
-                    type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
-                    let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
-                        .par_iter()
-                        .map(|&(start, end)| {
-                            let indptr = read_indices_slice::<B, _, u64, _>(
-                                &indptr_ds,
-                                &[SelectInfoElem::from(start..end + 1)],
-                            )?;
-                            let nnz_start = indptr[0] as usize;
-                            let nnz_end = *indptr.last().context("empty indptr")? as usize;
-                            let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
-                            let (data, indices) = rayon::join(
-                                || {
-                                    data_ds
-                                        .read_array_slice::<N, _, Ix1>(&nnz_slice)
-                                        .map(|x| x.into_raw_vec_and_offset().0)
-                                },
-                                || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),
-                            );
-                            Ok((indptr, indices?, data?))
-                        })
-                        .collect();
-                    let run_parts: Vec<(Vec<u64>, Vec<T>, Vec<N>)> =
-                        run_results.into_iter().collect::<anyhow::Result<_>>()?;
-
-                    let total_nnz: usize =
-                        run_parts.iter().map(|(_, indices, _)| indices.len()).sum();
-                    let mut new_indptr = Vec::with_capacity(major_len + 1);
-                    let mut new_indices = Vec::with_capacity(total_nnz);
-                    let mut new_data = Vec::with_capacity(total_nnz);
-                    let mut current_nnz = 0_u64;
-                    new_indptr.push(0);
-
-                    for (indptr, indices, data) in run_parts {
-                        let base = indptr[0];
-                        for offset in &indptr[1..] {
-                            new_indptr.push(current_nnz + offset - base);
-                        }
-                        current_nnz += indptr.last().copied().unwrap_or(base) - base;
-                        new_indices.extend(indices);
-                        new_data.extend(data);
-                    }
-
-                    if major_axis == 0 {
-                        CsMatI::try_new((major_len, minor_len), new_indptr, new_indices, new_data)
-                            .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
-                    } else {
-                        CsMatI::try_new_csc(
-                            (minor_len, major_len),
-                            new_indptr,
-                            new_indices,
-                            new_data,
-                        )
-                        .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
-                    }
-                };
-
-                if selection[minor_axis].is_full() {
-                    Ok(res)
-                } else {
-                    let mut minor_only = [SelectInfoElem::full(), SelectInfoElem::full()];
-                    minor_only[minor_axis] = selection[minor_axis].clone();
-                    res.try_select(&minor_only)
-                }
+        let res = if runs.is_empty() {
+            if major_axis == 0 {
+                CsMatI::try_new((0, minor_len), vec![0], Vec::new(), Vec::new())
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
+            } else {
+                CsMatI::try_new_csc((minor_len, 0), vec![0], Vec::new(), Vec::new())
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
             }
-            _ => bail!("Cannot read sparse matrix from group."),
+        } else {
+            type SparseRun<N, T> = (Vec<u64>, Vec<T>, Vec<N>);
+
+            let group = container.as_group()?;
+            let indptr_ds = group.open_dataset("indptr")?;
+            let data_ds = group.open_dataset("data")?;
+            let indices_ds = group.open_dataset("indices")?;
+
+            let run_results: Vec<anyhow::Result<SparseRun<N, T>>> = runs
+                .par_iter()
+                .map(|&(start, end)| {
+                    let indptr = read_indices_slice::<B, _, u64, _>(
+                        &indptr_ds,
+                        &[SelectInfoElem::from(start..end + 1)],
+                    )?;
+                    let nnz_start = to_usize(indptr[0]);
+                    let nnz_end = to_usize(*indptr.last().context("empty indptr")?);
+                    let nnz_slice = [SelectInfoElem::from(nnz_start..nnz_end)];
+                    let (data, indices) = rayon::join(
+                        || {
+                            data_ds
+                                .read_array_slice::<N, _, Ix1>(&nnz_slice)
+                                .map(|x| x.into_raw_vec_and_offset().0)
+                        },
+                        || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),
+                    );
+                    Ok((indptr, indices?, data?))
+                })
+                .collect();
+            let run_parts: Vec<(Vec<u64>, Vec<T>, Vec<N>)> =
+                run_results.into_iter().collect::<anyhow::Result<_>>()?;
+
+            let total_nnz: usize = run_parts.iter().map(|(_, indices, _)| indices.len()).sum();
+            let mut new_indptr = Vec::with_capacity(major_len + 1);
+            let mut new_indices = Vec::with_capacity(total_nnz);
+            let mut new_data = Vec::with_capacity(total_nnz);
+            let mut current_nnz = 0_u64;
+            new_indptr.push(0);
+
+            for (indptr, indices, data) in run_parts {
+                let base = indptr[0];
+                for offset in &indptr[1..] {
+                    new_indptr.push(current_nnz + offset - base);
+                }
+                current_nnz += indptr.last().copied().unwrap_or(base) - base;
+                new_indices.extend(indices);
+                new_data.extend(data);
+            }
+
+            if major_axis == 0 {
+                CsMatI::try_new((major_len, minor_len), new_indptr, new_indices, new_data)
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csr matrix {e}"))?
+            } else {
+                CsMatI::try_new_csc((minor_len, major_len), new_indptr, new_indices, new_data)
+                    .map_err(|(_, _, _, e)| anyhow::anyhow!("Cannot read csc matrix {e}"))?
+            }
+        };
+
+        if selection[minor_axis].is_full() {
+            Ok(res)
+        } else {
+            let mut minor_only = [SelectInfoElem::full(), SelectInfoElem::full()];
+            minor_only[minor_axis] = selection[minor_axis].clone();
+            res.try_select(&minor_only)
         }
     }
+}
+
+fn contiguous_runs(bounds: &SelectInfoElemBounds<'_>) -> (usize, Vec<(usize, usize)>) {
+    if let SelectInfoElemBounds::Slice(slice) = bounds
+        && slice.step == 1
+    {
+        let len = slice.end - slice.start;
+        let runs = if len == 0 {
+            Vec::new()
+        } else {
+            vec![(slice.start, slice.end)]
+        };
+        return (len, runs);
+    }
+
+    let mut indices = bounds.iter();
+    let len = indices.len();
+    let Some(mut start) = indices.next() else {
+        return (0, Vec::new());
+    };
+    let mut prev = start;
+    let mut runs = Vec::new();
+    for idx in indices {
+        if idx == prev + 1 {
+            prev = idx;
+        } else {
+            runs.push((start, prev + 1));
+            start = idx;
+            prev = idx;
+        }
+    }
+    runs.push((start, prev + 1));
+    (len, runs)
 }
 
 impl<N: BackendData, T: BackendData + SpIndex> WritableArray for &CsMatI<N, T, u64> {}
@@ -840,7 +851,7 @@ impl<N: BackendData, T: BackendData + SpIndex> crate::data::data_traits::Indexab
     for CsMatI<N, T, u64>
 {
     fn get(&self, index: &[usize]) -> Option<crate::data::DynScalar> {
-        self.get(index[0], index[1]).map(|v| v.as_dyn())
+        self.get(index[0], index[1]).map(BackendData::as_dyn)
     }
 }
 
@@ -887,6 +898,7 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
 }
 
 #[cfg(test)]
+#[allow(clippy::cast_precision_loss, reason = "arbitrary test data")]
 mod sparse_tests {
     use super::*;
     use sprs::CsMatI;
@@ -927,7 +939,7 @@ mod sparse_tests {
                 let mut row: Vec<usize> = (0..cols).filter(|c| (c + r) % 3 == 0).collect();
                 row.sort_unstable();
                 for c in row {
-                    indices.push(c as i32);
+                    indices.push(i32::try_from(c).unwrap());
                     data.push((r * cols + c) as f64 + 0.5);
                 }
             }

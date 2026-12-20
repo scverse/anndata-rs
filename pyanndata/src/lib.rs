@@ -1,3 +1,11 @@
+// Doc comments here are Python docstrings (numpydoc), not rustdoc Markdown.
+#![allow(
+    clippy::doc_markdown,
+    clippy::doc_link_with_quotes,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc
+)]
+
 pub mod anndata;
 pub mod config;
 pub mod container;

@@ -10,8 +10,10 @@ use itertools::Itertools;
 use num::integer::div_rem;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard};
 use polars::{
+    datatypes::PlSmallStr,
     frame::DataFrame,
-    prelude::{Column, IntoColumn, IntoLazy, UnionArgs, concat},
+    lazy::frame::IntoLazy,
+    prelude::{Column, IntoColumn, UnionArgs, concat},
 };
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use smallvec::SmallVec;
@@ -55,6 +57,7 @@ impl<T> Slot<T> {
         Slot(Arc::new(Mutex::new(None)))
     }
 
+    #[must_use]
     pub fn is_none(&self) -> bool {
         self.0.lock().is_none()
     }
@@ -65,6 +68,10 @@ impl<T> Slot<T> {
     }
 
     /// Get a locked reference to the inner data. Fails if the slot is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slot is empty.
     pub fn inner(&self) -> Result<Inner<'_, T>> {
         MutexGuard::try_map(self.0.lock(), Option::as_mut)
             .map_err(|_| anyhow!("accessing an empty slot"))
@@ -76,6 +83,7 @@ impl<T> Slot<T> {
     }
 
     /// Extract the data from the slot. The slot becomes empty after this operation.
+    #[must_use]
     pub fn extract(&self) -> Option<T> {
         self.0.lock().deref_mut().take()
     }
@@ -89,7 +97,7 @@ impl<T> Slot<T> {
     pub fn swap(&self, other: &Self) {
         let mut self_lock = self.0.lock();
         let mut other_lock = other.0.lock();
-        std::mem::swap(self_lock.deref_mut(), other_lock.deref_mut());
+        std::mem::swap(&mut *self_lock, &mut *other_lock);
     }
 }
 
@@ -105,6 +113,11 @@ pub struct InnerDataFrameElem<B: Backend> {
 }
 
 impl<B: Backend> InnerDataFrameElem<B> {
+    /// Create the element by writing `df` to `name` in `location`, together with its index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the index and the dataframe have different lengths, or the backend fails to write the dataframe or the index.
     pub fn new<G: GroupOp<B>>(
         location: &G,
         name: &str,
@@ -122,7 +135,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         let column_names = df
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         Ok(Self {
             element: None,
@@ -148,6 +161,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.index.len()
     }
 
+    /// Get a column by name, reading the dataframe if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, or has no column called `name`.
     pub fn column(&mut self, name: &str) -> Result<&Column> {
         self.data().and_then(|x| Ok(x.column(name)?))
     }
@@ -157,6 +175,10 @@ impl<B: Backend> InnerDataFrameElem<B> {
     }
 
     /// Set a column with a Series.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, or the new column does not fit (e.g. its length differs), or the backend fails to write it.
     //TODO: this is not efficient. We should be able to replace a column without reading the whole dataframe.
     pub fn set_column<C: IntoColumn>(&mut self, name: &str, new_col: C) -> Result<()> {
         let mut column = new_col.into_column();
@@ -167,6 +189,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.save(df)
     }
 
+    /// Replace the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the new index has a different length, or the backend fails to write it.
     pub fn set_index(&mut self, index: DataFrameIndex) -> Result<()> {
         ensure!(
             self.index.len() == index.len(),
@@ -177,6 +204,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Ok(())
     }
 
+    /// Get the dataframe, reading it from the backend if it is not cached.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the dataframe.
     pub fn data(&mut self) -> Result<&DataFrame> {
         let df = match self.element.take() {
             Some(df) => df,
@@ -185,6 +217,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Ok(self.element.insert(df))
     }
 
+    /// Select rows and columns of the dataframe.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, or the selection is invalid (e.g. out of bounds).
     pub fn select<S>(&mut self, selection: &[S]) -> Result<DataFrame>
     where
         S: AsRef<SelectInfoElem>,
@@ -192,6 +229,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Selectable::try_select(self.data()?, selection)
     }
 
+    /// Select along one axis of the dataframe.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, `axis` is out of bounds, or the selection is invalid.
     pub fn select_axis<S>(&mut self, axis: usize, selection: S) -> Result<DataFrame>
     where
         S: AsRef<SelectInfoElem>,
@@ -199,6 +241,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Selectable::select_axis(self.data()?, axis, selection)
     }
 
+    /// Replace the stored dataframe with `data`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the number of rows differs from the index length, or the backend fails to write the dataframe.
     pub fn save(&mut self, data: DataFrame) -> Result<()> {
         let num_recs = data.height();
         ensure!(
@@ -210,7 +257,7 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.column_names = data
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         if self.element.is_some() {
             self.element = Some(data);
@@ -218,7 +265,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         Ok(())
     }
 
-    /// inplace subsetting the DataFrameElem.
+    /// inplace subsetting the `DataFrameElem`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, the selection is invalid, or the backend fails to write the result.
     pub fn subset<S>(&mut self, selection: &[S]) -> Result<()>
     where
         S: AsRef<SelectInfoElem>,
@@ -234,6 +285,11 @@ impl<B: Backend> InnerDataFrameElem<B> {
         self.save(df)
     }
 
+    /// Inplace subsetting along one axis of the `DataFrameElem`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataframe cannot be read, the selection is invalid, or the backend fails to write the result.
     pub fn subset_axis<S>(&mut self, axis: usize, selection: S) -> Result<()>
     where
         S: AsRef<SelectInfoElem>,
@@ -273,9 +329,13 @@ impl<B: Backend> TryFrom<DataContainer<B>> for DataFrameElem<B> {
 
 impl<B: Backend> DataFrameElem<B> {
     /// Delete and Remove the data from the element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the stored data.
     pub fn clear(&self) -> Result<()> {
         if let Some(elem) = self.extract() {
-            DataContainer::delete(elem.container)?;
+            DataContainer::delete(&elem.container)?;
         }
         Ok(())
     }
@@ -319,15 +379,14 @@ impl<B: Backend> InnerElem<B> {
     }
 
     pub fn data(&mut self) -> Result<Data> {
-        match self.element.as_ref() {
-            Some(data) => Ok(data.clone()),
-            None => {
-                let data = Data::read(&self.container)?;
-                if self.cache_enabled {
-                    self.element = Some(data.clone());
-                }
-                Ok(data)
+        if let Some(data) = self.element.as_ref() {
+            Ok(data.clone())
+        } else {
+            let data = Data::read(&self.container)?;
+            if self.cache_enabled {
+                self.element = Some(data.clone());
             }
+            Ok(data)
         }
     }
 
@@ -361,9 +420,13 @@ impl<B: Backend> TryFrom<DataContainer<B>> for Elem<B> {
 
 impl<B: Backend> Elem<B> {
     /// Delete and Remove the data from the element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the stored data.
     pub fn clear(&self) -> Result<()> {
         if let Some(elem) = self.extract() {
-            DataContainer::delete(elem.container)?;
+            DataContainer::delete(&elem.container)?;
         }
         Ok(())
     }
@@ -415,15 +478,14 @@ impl<B: Backend> InnerArrayElem<B> {
     }
 
     pub fn data(&mut self) -> Result<ArrayData> {
-        match self.element.as_ref() {
-            Some(data) => Ok(data.clone()),
-            None => {
-                let data = ArrayData::read(&self.container)?;
-                if self.cache_enabled {
-                    self.element = Some(data.clone());
-                }
-                Ok(data)
+        if let Some(data) = self.element.as_ref() {
+            Ok(data.clone())
+        } else {
+            let data = ArrayData::read(&self.container)?;
+            if self.cache_enabled {
+                self.element = Some(data.clone());
             }
+            Ok(data)
         }
     }
 
@@ -535,13 +597,22 @@ impl<B: Backend> TryFrom<DataContainer<B>> for ArrayElem<B> {
 
 impl<B: Backend> ArrayElem<B> {
     /// Delete and Remove the data from the element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the stored data.
     pub fn clear(&self) -> Result<()> {
         if let Some(elem) = self.extract() {
-            DataContainer::delete(elem.container)?;
+            DataContainer::delete(&elem.container)?;
         }
         Ok(())
     }
 
+    /// Iterate over the array in chunks of `chunk_size` items.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slot is empty.
     pub fn chunked<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
@@ -578,24 +649,32 @@ impl<B: Backend> std::fmt::Display for StackedDataFrame<B> {
 }
 
 impl<B: Backend> StackedDataFrame<B> {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.elems.iter().all(|x| x.is_none())
+        self.elems.iter().all(Slot::is_none)
     }
 
+    #[must_use]
     pub fn width(&self) -> usize {
         self.column_names.len()
     }
 
+    #[must_use]
     pub fn height(&self) -> usize {
         self.index.len()
     }
 
+    /// Stack dataframe elements vertically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slots are neither all empty nor all full, or an element cannot be accessed.
     pub fn new(elems: Vec<DataFrameElem<B>>) -> Result<Self> {
         let index = elems
             .iter()
-            .map(|x| x.lock().as_ref().map(|x| x.height()).unwrap_or(0))
+            .map(|x| x.lock().as_ref().map_or(0, InnerDataFrameElem::height))
             .collect();
-        if elems.iter().all(|x| x.is_none()) {
+        if elems.iter().all(Slot::is_none) {
             Ok(Self {
                 column_names: IndexSet::new(),
                 elems: Arc::new(elems),
@@ -610,7 +689,7 @@ impl<B: Backend> StackedDataFrame<B> {
                 .reduce(|shared_keys, next_keys| {
                     shared_keys
                         .intersection(&next_keys)
-                        .map(|x| x.to_owned())
+                        .map(ToOwned::to_owned)
                         .collect()
                 })
                 .unwrap_or(IndexSet::new());
@@ -624,10 +703,16 @@ impl<B: Backend> StackedDataFrame<B> {
         }
     }
 
+    #[must_use]
     pub fn get_column_names(&self) -> &IndexSet<String> {
         &self.column_names
     }
 
+    /// Read and stack the dataframes, restricted to the shared columns.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an element is empty, the backend fails to read a dataframe, or the dataframes cannot be stacked.
     pub fn data(&self) -> Result<DataFrame> {
         let columns = self.column_names.iter().map(String::as_str);
         self.elems
@@ -636,6 +721,11 @@ impl<B: Backend> StackedDataFrame<B> {
             .process_results(|dfs| <DataFrame as Stackable>::vstack(dfs))?
     }
 
+    /// Select rows and columns of the stacked dataframe.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an element is empty, the backend fails to read a dataframe, or the selection is invalid.
     pub fn select<S>(&self, selection: &[S]) -> Result<DataFrame>
     where
         S: AsRef<SelectInfoElem>,
@@ -645,14 +735,14 @@ impl<B: Backend> StackedDataFrame<B> {
             .elems
             .iter()
             .enumerate()
-            .flat_map(|(i, el)| {
+            .filter_map(|(i, el)| {
                 indices.get(&i).and_then(|idx| {
                     let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                        .chain(selection[1..].iter().map(|x| x.as_ref()))
+                        .chain(selection[1..].iter().map(AsRef::as_ref))
                         .collect();
                     el.lock()
                         .as_mut()
-                        .map(|x| x.select(select.as_slice()).map(|x| x.lazy()))
+                        .map(|x| x.select(select.as_slice()).map(IntoLazy::lazy))
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -678,6 +768,11 @@ impl<B: Backend> StackedDataFrame<B> {
         }
     }
 
+    /// Get a column by name from the stacked dataframe.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `name` is not a shared column, or the dataframes cannot be read.
     // TODO: this is not efficient, we should use the index to select the columns
     pub fn column(&self, name: &str) -> Result<Column> {
         if self.column_names.contains(name) {
@@ -801,7 +896,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
             .enumerate()
             .map(|(i, el)| {
                 let select: SmallVec<[_; 3]> = std::iter::once(indices.get(&i).unwrap_or(&empty))
-                    .chain(rest.iter().map(|x| x.as_ref()))
+                    .chain(rest.iter().map(AsRef::as_ref))
                     .collect();
                 el.inner()?.select(select.as_slice())
             })
@@ -823,7 +918,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
             .flat_map(|(i, el)| {
                 indices.get(&i).map(|idx| {
                     let select: SmallVec<[_; 3]> = std::iter::once(idx)
-                        .chain(rest.iter().map(|x| x.as_ref()))
+                        .chain(rest.iter().map(AsRef::as_ref))
                         .collect();
                     el.inner()?.select(select.as_slice())
                 })
@@ -834,7 +929,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
 
     /// Activate the cache for all elements.
     pub fn enable_cache(&self) {
-        for el in self.elems.iter() {
+        for el in &self.elems {
             if let Some(x) = el.lock().as_mut() {
                 x.enable_cache();
             }
@@ -843,7 +938,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
 
     /// Deactivate the cache for all elements.
     pub fn disable_cache(&self) {
-        for el in self.elems.iter() {
+        for el in &self.elems {
             if let Some(x) = el.lock().as_mut() {
                 x.disable_cache();
             }
@@ -920,6 +1015,11 @@ impl<B: Backend> StackedArrayElem<B> {
         }
     }
 
+    /// Iterate over the stacked arrays in chunks of `chunk_size` items.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an element is empty.
     pub fn chunked<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
@@ -940,6 +1040,11 @@ pub struct ChunkedArrayElem<B: Backend, D> {
 }
 
 impl<B: Backend, D> ChunkedArrayElem<B, D> {
+    /// Create a chunked view of `elem` with chunks of `chunk_size` items.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slot is empty.
     pub fn new(elem: ArrayElem<B>, chunk_size: usize) -> Result<Self> {
         let num_items = elem.inner()?.shape()[0];
         Ok(Self {
@@ -1046,7 +1151,7 @@ where
     <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
 {
     fn len(&self) -> usize {
-        self.arrays.iter().map(|x| x.len()).sum()
+        self.arrays.iter().map(ExactSizeIterator::len).sum()
     }
 }
 

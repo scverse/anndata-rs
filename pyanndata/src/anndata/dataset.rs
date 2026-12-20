@@ -22,28 +22,28 @@ use super::{copy_axis_arrays, copy_uns, extract_strings, get_backend, select_by_
 /** Similar to `AnnData`, `AnnDataSet` contains annotations of
     observations `obs` (`obsm`, `obsp`), variables `var` (`varm`, `varp`),
     and unstructured annotations `uns`. Additionally it provides lazy access to
-    concatenated component AnnData objects, including `X`, `obs`, `obsm`, `obsp`.
+    concatenated component `AnnData` objects, including `X`, `obs`, `obsm`, `obsp`.
 
     Parameters
     ----------
     adatas: list[(str, Path)] | list[(str, AnnData)]
-        List of key and file name (or backed AnnData object) pairs.
+        List of key and file name (or backed `AnnData` object) pairs.
     filename: Path
-        File name of the output file containing the AnnDataSet object.
+        File name of the output file containing the `AnnDataSet` object.
     add_key: str
         The column name in obs to store the keys
     use_abolute_path: bool
         Whether to store absolute paths of the component anndata files.
     backend: Literal['hdf5']
-        The backend to use for the AnnDataSet object.
+        The backend to use for the `AnnDataSet` object.
 
     Note
     ----
-    - AnnDataSet does not copy underlying AnnData objects. It stores the references
+    - `AnnDataSet` does not copy underlying `AnnData` objects. It stores the references
       to individual anndata files. If you move the anndata files to a new location,
-      remember to update the anndata file locations when opening an AnnDataSet object.
-    - AnnDataSet requires all component anndata files to have the same set of var names.
-      To concatenate AnnData objects with different var names, please use `concat` function.
+      remember to update the anndata file locations when opening an `AnnDataSet` object.
+    - `AnnDataSet` requires all component anndata files to have the same set of var names.
+      To concatenate `AnnData` objects with different var names, please use `concat` function.
 
     See Also
     --------
@@ -67,6 +67,7 @@ impl<B: Backend> From<anndata::AnnDataSet<B>> for AnnDataSet {
 }
 
 impl AnnDataSet {
+    #[must_use]
     pub fn take_inner<B: Backend>(&self) -> Option<anndata::AnnDataSet<B>> {
         self.0
             .downcast_ref::<Slot<anndata::AnnDataSet<B>>>()
@@ -74,6 +75,11 @@ impl AnnDataSet {
             .extract()
     }
 
+    /// Borrow the inner Rust `AnnDataSet` for the backend `B`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `AnnDataSet` object has been closed.
     pub fn inner_ref<B: Backend>(
         &self,
     ) -> Result<anndata::container::Inner<'_, anndata::AnnDataSet<B>>> {
@@ -290,7 +296,7 @@ impl AnnDataSet {
         self.0.set_varp(varp)
     }
 
-    /// View into the component AnnData objects.
+    /// View into the component `AnnData` objects.
     ///
     /// Returns
     /// -------
@@ -300,7 +306,7 @@ impl AnnDataSet {
         self.0.get_adatas()
     }
 
-    /// Convert AnnDataSet to AnnData object.
+    /// Convert `AnnDataSet` to `AnnData` object.
     #[pyo3(
         signature = (obs_indices=None, var_indices=None, copy_x=true, file=None, backend=None),
         text_signature = "($self, obs_indices=None, var_indices=None, copy_x=True, file=None, backed=None)",
@@ -325,7 +331,7 @@ impl AnnDataSet {
         self.0.to_adata(py, &[i, j], copy_x, file, backend)
     }
 
-    /// Split the AnnDataSet object into multiple AnnData objects based on grouping keys.
+    /// Split the `AnnDataSet` object into multiple `AnnData` objects based on grouping keys.
     /// The length of the grouping keys must match the number of observations.
     ///
     /// Parameters
@@ -335,12 +341,12 @@ impl AnnDataSet {
     ///     The grouping keys may contain `None` values, in which case the corresponding
     ///     observations are ignored.
     /// out_dir: Path
-    ///     Output directory to save the split AnnData files.
+    ///     Output directory to save the split `AnnData` files.
     ///
     /// Returns
     /// -------
     /// dict[str, AnnData]
-    ///     A dictionary mapping each unique key to its corresponding AnnData object.
+    ///     A dictionary mapping each unique key to its corresponding `AnnData` object.
     #[pyo3(
         signature = (key, out_dir="./".into()),
         text_signature = "($self, key, out_dir='./')",
@@ -366,33 +372,36 @@ impl AnnDataSet {
         self.0.chunked_x(chunk_size)
     }
 
-    /// Whether the AnnDataSet object is backed. This is always true.
+    /// Whether the `AnnDataSet` object is backed. This is always true.
     ///
     /// Returns
     /// -------
     /// bool
     #[getter]
+    #[must_use]
     pub fn isbacked(&self) -> bool {
         true
     }
 
-    /// Close the AnnDataSet object.
+    /// Close the `AnnDataSet` object.
     #[pyo3(text_signature = "($self)")]
     pub fn close(&self) -> Result<()> {
         self.0.close()
     }
 
-    /// If the AnnDataSet object has been closed.
+    /// If the `AnnDataSet` object has been closed.
     ///
     /// Returns
     /// -------
     /// bool
     #[pyo3(text_signature = "($self)")]
+    #[must_use]
     pub fn is_closed(&self) -> bool {
         self.0.is_closed()
     }
 
     #[getter]
+    #[must_use]
     pub fn backend(&self) -> String {
         self.0.backend().to_string()
     }
@@ -693,7 +702,7 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
             obs.column(&key)?
                 .str()?
                 .iter()
-                .map(|x| x.map(|s| s.to_string()))
+                .map(|x| x.map(ToString::to_string))
                 .collect()
         } else {
             key.extract::<Vec<Option<String>>>()?

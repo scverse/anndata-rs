@@ -39,7 +39,7 @@ impl MetaData {
         loc.new_attr("encoding-type", self.encoding_type)?;
         loc.new_attr("encoding-version", self.version)?;
         if let Some(metadata) = self.metadata {
-            for (key, value) in metadata.into_iter() {
+            for (key, value) in metadata {
                 loc.new_attr(&key, value)?;
             }
         }
@@ -79,6 +79,11 @@ where
 
 /// Read data from a backend
 pub trait Readable: Element {
+    /// Read the data from `container`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data, or the stored data is not valid for this type.
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self>
     where
         Self: Sized;
@@ -86,6 +91,11 @@ pub trait Readable: Element {
 
 /// Write data to a backend
 pub trait Writable: Element {
+    /// Write the data as `name` in `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the data.
     fn write<B: Backend, G: GroupOp<B>>(
         &self,
         location: &G,
@@ -95,6 +105,10 @@ pub trait Writable: Element {
     /// Overwrite the data in the container. The default implementation deletes the
     /// container and creates a new one. The data is then written to the new container.
     /// Specialized implementations may choose to overwrite the data in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the container is the root group, its path is not valid UTF-8, or the backend fails to delete or write.
     fn overwrite<B: Backend>(&self, container: DataContainer<B>) -> Result<DataContainer<B>> {
         let file = container.store()?;
         let path = container.path();
@@ -146,9 +160,14 @@ pub trait Indexable: HasShape {
 
 pub trait Selectable: HasShape {
     /// Selects `info`, which [`SelectInfoBounds::new`] checked against `self.shape()`.
+    #[must_use]
     fn select(&self, info: &SelectInfoBounds) -> Self;
 
     /// Checks `info` against `self.shape()`, then selects it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid for the shape (e.g. out of bounds).
     fn try_select<S>(&self, info: &[S]) -> Result<Self>
     where
         S: AsRef<SelectInfoElem>,
@@ -157,6 +176,11 @@ pub trait Selectable: HasShape {
         Ok(self.select(&SelectInfoBounds::new(&info, &self.shape())?))
     }
 
+    /// Select `slice` along `axis`, keeping the other axes whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `axis` is out of bounds, or the selection is invalid.
     fn select_axis<S>(&self, axis: usize, slice: S) -> Result<Self>
     where
         S: AsRef<SelectInfoElem>,
@@ -175,20 +199,40 @@ pub trait Selectable: HasShape {
 }
 
 pub trait Stackable: HasShape {
+    /// Stack the items vertically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the items cannot be stacked (e.g. differing shapes).
     fn vstack<I: Iterator<Item = Self>>(iter: I) -> Result<Self>
     where
         Self: Sized;
 }
 
 pub trait ReadableArray: Readable {
+    /// Get the shape of the stored array without reading its data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the shape.
     fn get_shape<B: Backend>(container: &DataContainer<B>) -> Result<Shape>;
 
+    /// Read the part of the stored array given by `info`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data, or the selection is invalid.
     fn read_select<B, S>(container: &DataContainer<B>, info: &[S]) -> Result<Self>
     where
         B: Backend,
         S: AsRef<SelectInfoElem>,
         Self: Sized;
 
+    /// Read `slice` along `axis`, keeping the other axes whole.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data, or the selection is invalid.
     fn read_axis<B, S>(container: &DataContainer<B>, axis: usize, slice: S) -> Result<Self>
     where
         B: Backend,
@@ -211,6 +255,7 @@ pub trait ArrayArithmetic: HasShape {
     fn sum(&self) -> f64;
 
     /// Compute the mean of all elements in the array
+    #[expect(clippy::cast_precision_loss, reason = "lossy only above 2^53 elements")]
     fn mean(&self) -> f64 {
         let total_elements: usize = self.shape().as_ref().iter().product();
         if total_elements == 0 {
@@ -222,10 +267,19 @@ pub trait ArrayArithmetic: HasShape {
 
     /// Compute the sum along a specific axis
     /// Returns a vector of sums for each slice along that axis
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `axis` is out of bounds.
     fn sum_axis(&self, axis: usize) -> Result<ArrayD<f64>>;
 
     /// Compute the mean along a specific axis
     /// Returns a vector of means for each slice along that axis
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `axis` is out of bounds.
+    #[expect(clippy::cast_precision_loss, reason = "lossy only above 2^53 elements")]
     fn mean_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
         let mut sum_result = self.sum_axis(axis)?;
         let axis_size = self.shape()[axis];

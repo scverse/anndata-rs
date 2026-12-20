@@ -101,8 +101,7 @@ impl TryFrom<ArrayData> for DynIndSparseMatrix {
     type Error = anyhow::Error;
     fn try_from(value: ArrayData) -> Result<Self, Self::Error> {
         match value {
-            ArrayData::CsrMatrix(data) => Ok(data),
-            ArrayData::CscMatrix(data) => Ok(data),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => Ok(data),
             _ => bail!(
                 "Cannot convert {:?} to DynIndSparseMatrix",
                 value.data_type()
@@ -210,9 +209,8 @@ impl Element for ArrayData {
     fn data_type(&self) -> DataType {
         match self {
             ArrayData::Array(data) => data.data_type(),
-            ArrayData::CsrMatrix(data) => data.data_type(),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => data.data_type(),
             ArrayData::CsrNonCanonical(data) => data.data_type(),
-            ArrayData::CscMatrix(data) => data.data_type(),
             ArrayData::DataFrame(data) => data.data_type(),
         }
     }
@@ -220,9 +218,8 @@ impl Element for ArrayData {
     fn metadata(&self) -> MetaData {
         match self {
             ArrayData::Array(data) => data.metadata(),
-            ArrayData::CsrMatrix(data) => data.metadata(),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => data.metadata(),
             ArrayData::CsrNonCanonical(data) => data.metadata(),
-            ArrayData::CscMatrix(data) => data.metadata(),
             ArrayData::DataFrame(data) => data.metadata(),
         }
     }
@@ -236,9 +233,8 @@ impl Writable for ArrayData {
     ) -> Result<DataContainer<B>> {
         match self {
             ArrayData::Array(data) => data.write(location, name),
-            ArrayData::CsrMatrix(data) => data.write(location, name),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => data.write(location, name),
             ArrayData::CsrNonCanonical(data) => data.write(location, name),
-            ArrayData::CscMatrix(data) => data.write(location, name),
             ArrayData::DataFrame(data) => data.write(location, name),
         }
     }
@@ -248,9 +244,8 @@ impl HasShape for ArrayData {
     fn shape(&self) -> Shape {
         match self {
             ArrayData::Array(data) => data.shape(),
-            ArrayData::CsrMatrix(data) => data.shape(),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => data.shape(),
             ArrayData::CsrNonCanonical(data) => data.shape(),
-            ArrayData::CscMatrix(data) => data.shape(),
             ArrayData::DataFrame(data) => HasShape::shape(data),
         }
     }
@@ -270,9 +265,8 @@ impl Selectable for ArrayData {
     fn select(&self, info: &SelectInfoBounds) -> Self {
         match self {
             ArrayData::Array(data) => data.select(info).into(),
-            ArrayData::CsrMatrix(data) => data.select(info).into(),
+            ArrayData::CsrMatrix(data) | ArrayData::CscMatrix(data) => data.select(info).into(),
             ArrayData::CsrNonCanonical(data) => data.select(info).into(),
-            ArrayData::CscMatrix(data) => data.select(info).into(),
             ArrayData::DataFrame(data) => Selectable::select(data, info).into(),
         }
     }
@@ -296,7 +290,7 @@ impl Stackable for ArrayData {
             ArrayData::Array(_) => iter
                 .map(DynArray::try_from)
                 .process_results(|x| DynArray::vstack(x))?
-                .map(|x| x.into()),
+                .map(Into::into),
             ArrayData::CsrMatrix(_) => {
                 // Stack canonical matrices as such until a non-canonical one comes up.
                 let head = DynIndSparseMatrix::vstack(
@@ -313,20 +307,20 @@ impl Stackable for ArrayData {
                     .chain(iter)
                     .map(DynCsrNonCanonical::try_from)
                     .process_results(|x| DynCsrNonCanonical::vstack(x))?
-                    .map(|x| x.into())
+                    .map(Into::into)
             }
             ArrayData::CsrNonCanonical(_) => iter
                 .map(DynCsrNonCanonical::try_from)
                 .process_results(|x| DynCsrNonCanonical::vstack(x))?
-                .map(|x| x.into()),
+                .map(Into::into),
             ArrayData::CscMatrix(_) => iter
                 .map(DynIndSparseMatrix::try_from)
                 .process_results(|x| DynIndSparseMatrix::vstack(x))?
-                .map(|x| x.into()),
+                .map(Into::into),
             ArrayData::DataFrame(_) => iter
                 .map(DataFrame::try_from)
                 .process_results(|x| <DataFrame as Stackable>::vstack(x))?
-                .map(|x| x.into()),
+                .map(Into::into),
         }
     }
 }
@@ -335,8 +329,9 @@ impl ReadableArray for ArrayData {
     fn get_shape<B: Backend>(container: &DataContainer<B>) -> Result<Shape> {
         match container.encoding_type()? {
             DataType::Categorical | DataType::Array(_) => DynArray::get_shape(container),
-            DataType::CsrMatrix { .. } => DynIndSparseMatrix::get_shape(container),
-            DataType::CscMatrix { .. } => DynIndSparseMatrix::get_shape(container),
+            DataType::CsrMatrix { .. } | DataType::CscMatrix { .. } => {
+                DynIndSparseMatrix::get_shape(container)
+            }
             DataType::DataFrame => DataFrame::get_shape(container),
             ty => bail!("Cannot read shape information from type '{ty}'"),
         }

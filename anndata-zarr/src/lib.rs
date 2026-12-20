@@ -3,6 +3,7 @@ use anndata::{
     data::{DynArray, DynCowArray, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds, Shape},
 };
 
+use anndata::data::utils::to_usize;
 use anyhow::{Context, Result, bail};
 use ndarray::{Array, ArrayView, Axis, CowArray, Dimension, IxDyn};
 use object_store::ObjectStore;
@@ -418,14 +419,14 @@ impl DatasetOp<Zarr> for ZarrDataset {
     }
 
     fn shape(&self) -> Shape {
-        self.dataset.shape().iter().map(|x| *x as usize).collect()
+        self.dataset.shape().iter().map(|x| to_usize(*x)).collect()
     }
 
     fn write_block_shape(&self) -> Option<Shape> {
         // With sharding, the chunk grid is the shard grid, and a shard is rewritten whole.
         let origin = vec![0; self.dataset.dimensionality()];
         let shape = self.dataset.chunk_shape(&origin).ok()?;
-        Some(shape.iter().map(|x| x.get() as usize).collect())
+        Some(shape.iter().map(|x| to_usize(x.get())).collect())
     }
 
     fn reshape(&mut self, shape: &Shape) -> Result<()> {
@@ -451,7 +452,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             D: Dimension,
         {
             let sel = SelectInfoBounds::new(&selection, &dataset.shape())?;
-            if let Some(subset) = to_array_subset(sel) {
+            if let Some(subset) = to_array_subset(&sel) {
                 let arr = dataset
                     .dataset
                     .retrieve_array_subset_sharded_opt::<ndarray::ArrayD<T>>(
@@ -500,7 +501,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
     {
         fn write_array_impl<T, S>(
             container: &ZarrDataset,
-            arr: CowArray<'_, T, IxDyn>,
+            arr: &CowArray<'_, T, IxDyn>,
             selection: &[S],
         ) -> Result<()>
         where
@@ -510,7 +511,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             let selection = SelectInfoBounds::new(&selection, &container.shape())?;
             let starts: Vec<_> = selection
                 .iter()
-                .flat_map(|x| {
+                .filter_map(|x| {
                     if let SelectInfoElemBounds::Slice(slice) = x {
                         if slice.step == 1 {
                             Some(slice.start as u64)
@@ -538,23 +539,23 @@ impl DatasetOp<Zarr> for ZarrDataset {
         }
 
         match BackendData::into_dyn_arr(arr.into_dyn()) {
-            DynCowArray::U8(x) => write_array_impl(self, x, selection),
-            DynCowArray::U16(x) => write_array_impl(self, x, selection),
-            DynCowArray::U32(x) => write_array_impl(self, x, selection),
-            DynCowArray::U64(x) => write_array_impl(self, x, selection),
-            DynCowArray::I8(x) => write_array_impl(self, x, selection),
-            DynCowArray::I16(x) => write_array_impl(self, x, selection),
-            DynCowArray::I32(x) => write_array_impl(self, x, selection),
-            DynCowArray::I64(x) => write_array_impl(self, x, selection),
-            DynCowArray::F32(x) => write_array_impl(self, x, selection),
-            DynCowArray::F64(x) => write_array_impl(self, x, selection),
-            DynCowArray::Bool(x) => write_array_impl(self, x, selection),
-            DynCowArray::String(x) => write_array_impl(self, x, selection),
+            DynCowArray::U8(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U16(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I8(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I16(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::F32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::F64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::Bool(x) => write_array_impl(self, &x, selection),
+            DynCowArray::String(x) => write_array_impl(self, &x, selection),
         }
     }
 }
 
-fn select<'a, S, T, D>(arr: ArrayView<'a, T, D>, info: &[S]) -> Result<Array<T, D>>
+fn select<S, T, D>(arr: ArrayView<'_, T, D>, info: &[S]) -> Result<Array<T, D>>
 where
     S: AsRef<SelectInfoElem>,
     T: Clone,
@@ -568,7 +569,7 @@ where
         match x {
             &SelectInfoElemBounds::Slice(s) => view.slice_axis_inplace(
                 Axis(axis),
-                ndarray::Slice::new(s.start as isize, Some(s.end as isize), s.step),
+                ndarray::Slice::new(s.start.cast_signed(), Some(s.end.cast_signed()), s.step),
             ),
             SelectInfoElemBounds::Index(idx) => picks.push((axis, *idx)),
         }
@@ -593,15 +594,15 @@ fn str_to_prefix(s: &str) -> Result<StorePrefix> {
     }
 }
 
-fn canoincalize_path<'a>(path: &'a str) -> Cow<'a, str> {
-    if path.starts_with("/") {
+fn canoincalize_path(path: &str) -> Cow<'_, str> {
+    if path.starts_with('/') {
         path.into()
     } else {
         format!("/{path}").into()
     }
 }
 
-fn to_array_subset(info: SelectInfoBounds) -> Option<ArraySubset> {
+fn to_array_subset(info: &SelectInfoBounds) -> Option<ArraySubset> {
     let ranges = info
         .iter()
         .map(|x| {
@@ -619,7 +620,7 @@ fn to_array_subset(info: SelectInfoBounds) -> Option<ArraySubset> {
     Some(ArraySubset::new_with_ranges(&ranges))
 }
 
-/// a direct port of https://github.com/zarr-developers/zarr-python/blob/cdb5846c33fdc217c4ac743a5cdb3e5c54b1868c/src/zarr/core/chunk_grids.py#L831-L865
+/// a direct port of <https://github.com/zarr-developers/zarr-python/blob/cdb5846c33fdc217c4ac743a5cdb3e5c54b1868c/src/zarr/core/chunk_grids.py#L831-L865>
 /// for a fixed shard shape
 fn compute_shard_shape(chunk_size: &[u64], element_size: u64, shape: &[u64]) -> Vec<u64> {
     const TARGET_SHARD_SIZE: u64 = 1_000_000_000;
@@ -627,7 +628,7 @@ fn compute_shard_shape(chunk_size: &[u64], element_size: u64, shape: &[u64]) -> 
     if bytes_per_chunk > TARGET_SHARD_SIZE {
         return chunk_size.to_vec();
     }
-    let num_axes = chunk_size.len() as u32;
+    let num_axes = chunk_size.len().try_into().expect("too many axes");
     let mut chunks_per_shard = 1u64;
     while (bytes_per_chunk * (chunks_per_shard + 1).pow(num_axes)) <= TARGET_SHARD_SIZE
         && chunk_size
@@ -710,7 +711,7 @@ fn new_empty_dataset_helper<T: BackendData, S: ?Sized>(
         // TODO: morton ordering for 2D, possibly: https://github.com/zarrs/zarrs/pull/364
         let mut sharding_codec = sharding_codec_builder.build();
         if shape.len() == 1 {
-            sharding_codec = sharding_codec.with_subchunk_write_order(SubchunkWriteOrder::C)
+            sharding_codec = sharding_codec.with_subchunk_write_order(SubchunkWriteOrder::C);
         }
         zarrs::array::ArrayBuilder::new(
             shape.iter().map(|x| *x as u64).collect::<Vec<_>>(),
@@ -738,6 +739,7 @@ fn new_empty_dataset_helper<T: BackendData, S: ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anndata::backend::DataContainer;
     use anndata::s;
     use ndarray::{Array2, Axis, Ix2, array, concatenate};
     use ndarray_rand::RandomExt;

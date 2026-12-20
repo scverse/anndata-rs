@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::backend::*;
+use crate::data::utils::to_usize;
 use crate::data::{
     SelectInfoBounds, SelectInfoElemBounds,
     array::utils::{coo_to_unsorted_cs, cs_major_minor_index},
@@ -36,6 +37,11 @@ pub enum DynCsrNonCanonical<I = u64> {
 }
 
 impl<I: sprs::SpIndex + BackendData + num::FromPrimitive + num::Integer> DynCsrNonCanonical<I> {
+    /// Convert into a canonical sparse matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unchanged matrix as `Err` if it is not in canonical form (e.g. unsorted or duplicate column indices).
     pub fn canonicalize(self) -> Result<DynSparseMatrix<I>, Self> {
         macro_rules! fun {
             ($variant:ident, $data:expr) => {
@@ -222,39 +228,51 @@ pub struct CsrNonCanonical<N, I = u64> {
 }
 
 impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
+    #[must_use]
     pub fn nrows(&self) -> usize {
         self.num_rows
     }
 
+    #[must_use]
     pub fn ncols(&self) -> usize {
         self.num_cols
     }
 
+    #[must_use]
     pub fn row_offsets(&self) -> &[u64] {
         &self.offsets
     }
 
+    #[must_use]
     pub fn col_indices(&self) -> &[I] {
         &self.indices
     }
 
+    #[must_use]
     pub fn values(&self) -> &[N] {
         &self.values
     }
 
+    #[must_use]
     pub fn csr_data(&self) -> (&[u64], &[I], &[N]) {
         (&self.offsets, &self.indices, &self.values)
     }
 
+    #[must_use]
     pub fn nnz(&self) -> usize {
         self.values.len()
     }
 
+    #[must_use]
     pub fn disassemble(self) -> (Vec<u64>, Vec<I>, Vec<N>) {
         (self.offsets, self.indices, self.values)
     }
 
     /// Checks the structure like [`CsMatI::try_new`] does, but allows unsorted or duplicate column indices.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the structure is invalid in a way other than unsorted or duplicate column indices.
     pub fn from_csr_data(
         num_rows: usize,
         num_cols: usize,
@@ -303,6 +321,11 @@ impl<N, I: sprs::SpIndex> CsrNonCanonical<N, I> {
         }
     }
 
+    /// Convert into a canonical CSR matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns the unchanged matrix as `Err` if it is not in canonical form (e.g. unsorted or duplicate column indices).
     pub fn canonicalize(self) -> Result<CsMatI<N, I, u64>, Self>
     where
         I: num::Integer,
@@ -417,8 +440,8 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
         );
 
         Self::from_csr_data(
-            shape[0] as usize,
-            shape[1] as usize,
+            to_usize(shape[0]),
+            to_usize(shape[1]),
             indptr?,
             indices?,
             data?,
@@ -461,7 +484,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 &[indptr_slice],
             )?;
             let (&lo, &hi) = indptr.first().zip(indptr.last()).context("empty indptr")?;
-            let slice = SelectInfoElem::from(lo as usize..hi as usize);
+            let slice = SelectInfoElem::from(to_usize(lo)..to_usize(hi));
             let (data, indices) = rayon::join(
                 || {
                     group
@@ -471,7 +494,9 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 },
                 || read_indices_slice::<B, _, I, _>(&group.open_dataset("indices")?, &[&slice]),
             );
-            indptr.iter_mut().for_each(|x| *x -= lo);
+            for x in &mut indptr {
+                *x -= lo;
+            }
             Self::from_csr_data(indptr.len() - 1, shape[1], indptr, indices?, data?)?.select_axis(
                 1,
                 info.get(1).map_or(&SelectInfoElem::full(), AsRef::as_ref),
@@ -504,8 +529,8 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
         if axis == 0 {
             let mut col_sums = vec![0.0; self.num_cols];
             for row in 0..self.num_rows {
-                let start = self.offsets[row] as usize;
-                let end = self.offsets[row + 1] as usize;
+                let start = to_usize(self.offsets[row]);
+                let end = to_usize(self.offsets[row + 1]);
                 for (&col, val) in self.indices[start..end]
                     .iter()
                     .zip(&self.values[start..end])
@@ -523,8 +548,8 @@ impl<N: ToPrimitive + Clone, I: sprs::SpIndex> ArrayArithmetic for CsrNonCanonic
         } else if axis == 1 {
             let row_sums: Vec<f64> = (0..self.num_rows)
                 .map(|row| {
-                    let start = self.offsets[row] as usize;
-                    let end = self.offsets[row + 1] as usize;
+                    let start = to_usize(self.offsets[row]);
+                    let end = to_usize(self.offsets[row + 1]);
                     self.values[start..end]
                         .iter()
                         .map(|x| x.to_f64().expect("primitive numbers always convert to f64"))
@@ -629,8 +654,8 @@ where
     fn from(csr: &CsrNonCanonical<N, I>) -> Self {
         let mut coo = TriMatI::new((csr.num_rows, csr.num_cols));
         for row in 0..csr.num_rows {
-            let start = csr.offsets[row] as usize;
-            let end = csr.offsets[row + 1] as usize;
+            let start = to_usize(csr.offsets[row]);
+            let end = to_usize(csr.offsets[row + 1]);
             for i in start..end {
                 coo.add_triplet(
                     row,

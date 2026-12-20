@@ -33,7 +33,7 @@ impl PyElem {
         self.0.is_scalar()
     }
 
-    fn __getitem__<'py>(&self, subscript: &Bound<'py, PyAny>) -> Result<PyData> {
+    fn __getitem__(&self, subscript: &Bound<'_, PyAny>) -> Result<PyData> {
         self.0.get(subscript)
     }
 

@@ -1,4 +1,4 @@
-//! A high-performance, out-of-core implementation of the AnnData format.
+//! A high-performance, out-of-core implementation of the `AnnData` format.
 //!
 //! Supports HDF5 (`.h5ad`) and Zarr V3 stores, including Zarr stores on cloud storage.
 //!

@@ -23,7 +23,7 @@ pub trait ElemTrait: Send + Sync {
     fn enable_cache(&self);
     fn disable_cache(&self);
     fn is_scalar(&self) -> Result<bool>;
-    fn get<'py>(&self, subscript: &Bound<'py, PyAny>) -> Result<PyData>;
+    fn get(&self, subscript: &Bound<'_, PyAny>) -> Result<PyData>;
     fn show(&self) -> String;
 }
 
@@ -44,7 +44,7 @@ impl<B: Backend> ElemTrait for Elem<B> {
         Ok(matches!(self.inner()?.dtype(), DataType::Scalar(_)))
     }
 
-    fn get<'py>(&self, slice: &Bound<'py, PyAny>) -> Result<PyData> {
+    fn get(&self, slice: &Bound<'_, PyAny>) -> Result<PyData> {
         if is_none_slice(slice)? {
             Ok(self.inner()?.data()?.into())
         } else {
@@ -84,11 +84,11 @@ impl<B: Backend + 'static> ArrayElemTrait for ArrayElem<B> {
     fn get(&self, subscript: &Bound<'_, PyAny>) -> Result<PyArrayData> {
         let mut inner = self.inner()?;
         let slice = to_select_info(subscript, inner.shape())?;
-        inner.select::<_>(slice.as_ref()).map(|x| x.into())
+        inner.select::<_>(slice.as_ref()).map(Into::into)
     }
 
     fn take(&self) -> Result<PyArrayData> {
-        self.inner()?.take().map(|x| x.into())
+        self.inner()?.take().map(Into::into)
     }
 
     fn show(&self) -> String {
@@ -197,8 +197,7 @@ impl<B: Backend> DataFrameElemTrait for DataFrameElem<B> {
     fn contains(&self, key: &str) -> bool {
         self.lock()
             .as_ref()
-            .map(|x| x.get_column_names().contains(key))
-            .unwrap_or(false)
+            .is_some_and(|x| x.get_column_names().contains(key))
     }
 
     fn show(&self) -> String {
@@ -245,7 +244,7 @@ pub trait AxisArrayTrait: Send + Sync {
 
 impl<B: Backend + 'static> AxisArrayTrait for AxisArrays<B> {
     fn keys(&self) -> Result<Vec<String>> {
-        Ok(self.inner()?.keys().map(|x| x.to_string()).collect())
+        Ok(self.inner()?.keys().cloned().collect())
     }
 
     fn contains(&self, key: &str) -> Result<bool> {
@@ -282,7 +281,7 @@ impl<B: Backend + 'static> AxisArrayTrait for AxisArrays<B> {
 
 impl<B: Backend + 'static> AxisArrayTrait for StackedAxisArrays<B> {
     fn keys(&self) -> Result<Vec<String>> {
-        Ok(self.deref().keys().map(|x| x.to_string()).collect())
+        Ok(self.deref().keys().cloned().collect())
     }
 
     fn contains(&self, key: &str) -> Result<bool> {
@@ -327,7 +326,7 @@ pub trait ElemCollectionTrait: Send + Sync {
 
 impl<B: Backend + 'static> ElemCollectionTrait for ElemCollection<B> {
     fn keys(&self) -> Result<Vec<String>> {
-        Ok(self.inner()?.keys().map(|x| x.to_string()).collect())
+        Ok(self.inner()?.keys().cloned().collect())
     }
 
     fn contains(&self, key: &str) -> Result<bool> {

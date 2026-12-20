@@ -15,7 +15,7 @@ use polars::prelude::DataFrame;
 use smallvec::SmallVec;
 use std::ops::Deref;
 
-/// Trait defining operations on an AnnData container.
+/// Trait defining operations on an `AnnData` container.
 pub trait AnnDataOp {
     type X: ArrayElemOp;
     type AxisArraysRef<'a>: AxisArraysOp
@@ -26,51 +26,120 @@ pub trait AnnDataOp {
         Self: 'a;
 
     /// Returns the 'X' element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the element cannot be opened or the backend fails to read it.
     fn x(&self) -> Result<Self::X>;
 
     /// Sets the 'X' element from an iterator.
     /// Note: The original data will be lost if an error occurs during the writing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the data, or if the chunks are inconsistent with each other.
     fn set_x_from_iter<I, D>(&self, iter: I) -> Result<()>
     where
         I: Iterator<Item = D>,
         D: ArrayChunk + Into<ArrayData>;
 
     /// Sets the 'X' element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the data.
     fn set_x<D: Into<ArrayData>>(&self, data: D) -> Result<()>;
 
     /// Deletes the 'X' element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the element.
     fn del_x(&self) -> Result<()>;
 
     /// Returns the number of observations (rows).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the number of observations.
     fn n_obs(&self) -> Result<usize>;
     /// Returns the number of variables (columns).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the number of variables.
     fn n_vars(&self) -> Result<usize>;
 
     /// Sets the number of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the new number of observations.
     fn set_n_obs(&self, n: usize) -> Result<()>;
+    /// Sets the number of variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the new number of variables.
     fn set_n_vars(&self, n: usize) -> Result<()>;
 
     /// Returns the names of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the observation names.
     fn obs_names(&self) -> Result<DataFrameIndex>;
     /// Returns the names of variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the variable names.
     fn var_names(&self) -> Result<DataFrameIndex>;
 
     /// Changes the names of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the index, or if its length does not match the number of observations.
     fn set_obs_names(&self, index: DataFrameIndex) -> Result<()>;
     /// Changes the names of variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the index, or if its length does not match the number of variables.
     fn set_var_names(&self, index: DataFrameIndex) -> Result<()>;
 
     /// Returns the indices of specified observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the names cannot be read from the backend or if any of `names` is not an observation name.
     fn obs_ix<'a, I: IntoIterator<Item = &'a str>>(&self, names: I) -> Result<Vec<usize>>;
     /// Returns the indices of specified variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the names cannot be read from the backend or if any of `names` is not a variable name.
     fn var_ix<'a, I: IntoIterator<Item = &'a str>>(&self, names: I) -> Result<Vec<usize>>;
 
     /// Reads the observation annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the observation annotations.
     fn read_obs(&self) -> Result<DataFrame>;
     /// Reads the variable annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the variable annotations.
     fn read_var(&self) -> Result<DataFrame>;
 
     /// Takes the 'X' element, moving it out of the anndata object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the element cannot be read or converted to `D`.
     fn take_x<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -80,31 +149,75 @@ pub trait AnnDataOp {
     }
 
     /// Changes the observation annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the data, or if the number of rows does not match the number of observations.
     fn set_obs(&self, obs: DataFrame) -> Result<()>;
 
     /// Changes the variable annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to write the data, or if the number of rows does not match the number of variables.
     fn set_var(&self, var: DataFrame) -> Result<()>;
 
     /// Deletes the observation annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the observation annotations.
     fn del_obs(&self) -> Result<()>;
 
     /// Deletes the variable annotations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the variable annotations.
     fn del_var(&self) -> Result<()>;
 
     /// Returns a reference to the unstructured data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the unstructured data cannot be opened.
     fn uns(&self) -> Result<Self::ElemCollectionRef<'_>>;
     /// Returns a reference to the observation matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the observation matrix cannot be opened.
     fn obsm(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the observation pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the observation pairwise data cannot be opened.
     fn obsp(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the variable matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the variable matrix cannot be opened.
     fn varm(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the variable pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the variable pairwise data cannot be opened.
     fn varp(&self) -> Result<Self::AxisArraysRef<'_>>;
     /// Returns a reference to the layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the layers cannot be opened.
     fn layers(&self) -> Result<Self::AxisArraysRef<'_>>;
 
     /// Sets the unstructured data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_uns<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -116,6 +229,10 @@ pub trait AnnDataOp {
     }
 
     /// Sets the observation matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_obsm<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -127,6 +244,10 @@ pub trait AnnDataOp {
     }
 
     /// Sets the observation pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_obsp<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -137,6 +258,10 @@ pub trait AnnDataOp {
         data.into_iter().try_for_each(|(k, v)| obsp.add(&k, v))
     }
     /// Sets the variable matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_varm<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -147,6 +272,10 @@ pub trait AnnDataOp {
         data.into_iter().try_for_each(|(k, v)| varm.add(&k, v))
     }
     /// Sets the variable pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_varp<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -157,6 +286,10 @@ pub trait AnnDataOp {
         data.into_iter().try_for_each(|(k, v)| varp.add(&k, v))
     }
     /// Sets the layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the existing data cannot be deleted or if adding any item fails.
     fn set_layers<I, D>(&self, data: I) -> Result<()>
     where
         I: IntoIterator<Item = (String, D)>,
@@ -168,27 +301,55 @@ pub trait AnnDataOp {
     }
 
     /// Deletes the unstructured data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the unstructured data.
     fn del_uns(&self) -> Result<()>;
     /// Deletes the observation matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the observation matrix.
     fn del_obsm(&self) -> Result<()>;
     /// Deletes the observation pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the observation pairwise data.
     fn del_obsp(&self) -> Result<()>;
     /// Deletes the variable matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the variable matrix.
     fn del_varm(&self) -> Result<()>;
     /// Deletes the variable pairwise data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the variable pairwise data.
     fn del_varp(&self) -> Result<()>;
     /// Deletes the layers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the layers.
     fn del_layers(&self) -> Result<()>;
 
-    /// Split the AnnDataSet object into multiple AnnData objects based on grouping keys.
+    /// Split the `AnnDataSet` object into multiple `AnnData` objects based on grouping keys.
     /// The length of the grouping keys must match the number of observations.
     ///
     /// # Arguments:
-    /// * `keys` - A slice of grouping keys. If key is None, the corresponding observation will not be included in any split AnnData.
-    /// * `out_dir` - The output directory to save the split AnnData files.
+    /// * `keys` - A slice of grouping keys. If key is None, the corresponding observation will not be included in any split `AnnData`.
+    /// * `out_dir` - The output directory to save the split `AnnData` files.
     ///
     /// # Returns:
-    /// A HashMap mapping each unique key to its corresponding AnnData object.
+    /// A `HashMap` mapping each unique key to its corresponding `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the length of `keys` does not match the number of observations, or if creating the output directory or any of the split files fails.
     fn split_obs_by<B: Backend, P: AsRef<Path>>(
         &self,
         keys: &[Option<String>],
@@ -233,7 +394,7 @@ pub trait AnnDataOp {
             let var_names = self.var_names()?;
             let var = self.read_var()?;
             let obs = self.read_obs()?;
-            for (_, adata, idx) in adatas.iter() {
+            for (_, adata, idx) in &adatas {
                 let idx = SelectInfoElem::from(idx);
                 if !obs_names.is_empty() {
                     adata.set_obs_names(obs_names.select(&idx)?)?;
@@ -248,7 +409,7 @@ pub trait AnnDataOp {
 
         // Copy X
         let x = self.x()?;
-        if let (Some(dtype), Some(chunks)) = (x.dtype(), x.iter::<ArrayData>(10000)?) {
+        if let (Some(dtype), Some(chunks)) = (x.dtype(), x.chunks::<ArrayData>(10000)?) {
             // One builder per group, in the order of `adatas`
             let mut x_builders: Vec<_> = match dtype {
                 DataType::Array(t) => adatas
@@ -284,7 +445,7 @@ pub trait AnnDataOp {
 
         Ok(adatas
             .into_iter()
-            .map(|(key, adata, _)| (key.to_string(), adata))
+            .map(|(key, adata, _)| (key.clone(), adata))
             .collect())
     }
 }
@@ -498,7 +659,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         let shape = new_elem.inner()?.shape().clone();
 
         match obs_lock.try_set(shape[0]).and(vars_lock.try_set(shape[1])) {
-            Ok(_) => {
+            Ok(()) => {
                 self.x.swap(&new_elem);
                 Ok(())
             }
@@ -519,11 +680,11 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.n_obs.try_set(shape[0])?;
         self.n_vars.try_set(shape[1])?;
 
-        if !self.x.is_none() {
-            self.x.inner()?.save(data)?;
-        } else {
+        if self.x.is_none() {
             let new_elem = ArrayElem::try_from(data.write(&self.file, "X")?)?;
             self.x.swap(&new_elem);
+        } else {
+            self.x.inner()?.save(data)?;
         }
         Ok(())
     }
@@ -600,7 +761,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.obsm
             .lock()
             .as_mut()
-            .map(|x| x.update_index())
+            .map(super::container::collection::InnerAxisArrays::update_index)
             .transpose()?;
         Ok(())
     }
@@ -616,7 +777,7 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
         self.varm
             .lock()
             .as_mut()
-            .map(|x| x.update_index())
+            .map(super::container::collection::InnerAxisArrays::update_index)
             .transpose()?;
         Ok(())
     }
@@ -930,6 +1091,10 @@ impl<B: Backend> AnnDataOp for AnnDataSet<B> {
 /// Handle to one element of a collection that hasn’t been read yet.
 pub trait ElemOp {
     /// Reads the element. Fails only when reading or converting fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the element fails or its data cannot be converted to `D`.
     fn read<D>(&self) -> Result<D>
     where
         D: TryFrom<Data>,
@@ -952,21 +1117,41 @@ pub trait ElemCollectionOp {
 
     /// Names and element handles, without reading data. Returns a snapshot,
     /// so the collection can be modified while iterating over it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn elems(&self) -> Result<impl Iterator<Item = (String, Self::Elem)>>;
 
     /// Adds an item to the collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened or the backend fails to write the item.
     fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()>;
 
     /// Removes an item from the collection by key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened or the backend fails to remove the item.
     fn remove(&self, key: &str) -> Result<()>;
 
     /// Returns the keys of the collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn keys(&self) -> Result<Vec<String>> {
         Ok(self.elems()?.map(|(k, _)| k).collect())
     }
 
     /// Gets an element handle by key, without reading the data.
     /// Override if the collection can look keys up directly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
         Ok(self.elems()?.find_map(|(k, e)| (k == key).then_some(e)))
     }
@@ -974,6 +1159,10 @@ pub trait ElemCollectionOp {
     /// Gets an item from the collection by key.
     /// Returns `Ok(None)` if the key is not found, and `Err` if reading fails
     /// or the data can't be converted to `D`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the element fails or its data cannot be converted to `D`.
     fn get_item<D>(&self, key: &str) -> Result<Option<D>>
     where
         D: TryFrom<Data>,
@@ -985,6 +1174,11 @@ pub trait ElemCollectionOp {
             .with_context(|| format!("key: {key}"))
     }
 
+    /// Iterates over the items, reading each one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading it or converting it to `D` fails.
     fn iter_item<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<Data>,
@@ -993,6 +1187,11 @@ pub trait ElemCollectionOp {
         Ok(self.elems()?.map(|(k, e)| Ok((k, e.read()?))))
     }
 
+    /// Iterates over the items, removing each one after reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading, converting or removing it fails.
     fn drain<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<Data>,
@@ -1036,32 +1235,60 @@ pub trait AxisArraysOp {
 
     /// Names and element handles, without reading data. Returns a snapshot,
     /// so the collection can be modified while iterating over it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn elems(&self) -> Result<impl Iterator<Item = (String, Self::ArrayElem)>>;
 
     /// Adds array data by key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened or the backend fails to write the data.
     fn add<D: Into<ArrayData>>(&self, key: &str, data: D) -> Result<()>;
 
     /// Adds array data from an iterator by key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened or the backend fails to write the data.
     fn add_iter<I, D>(&self, key: &str, data: I) -> Result<()>
     where
         I: Iterator<Item = D>,
         D: ArrayChunk + Into<ArrayData>;
 
     /// Removes data by key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened or the backend fails to remove the data.
     fn remove(&self, key: &str) -> Result<()>;
 
     /// Returns the keys of the axis arrays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn keys(&self) -> Result<Vec<String>> {
         Ok(self.elems()?.map(|(k, _)| k).collect())
     }
 
-    /// Gets an ArrayElem object by key, without reading the data.
+    /// Gets an `ArrayElem` object by key, without reading the data.
     /// Override if the collection can look keys up directly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened.
     fn get(&self, key: &str) -> Result<Option<Self::ArrayElem>> {
         Ok(self.elems()?.find_map(|(k, e)| (k == key).then_some(e)))
     }
 
     /// Gets the array data by key. `None` for a missing key or an empty element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the element fails or its data cannot be converted to `D`.
     fn get_item<D>(&self, key: &str) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1076,6 +1303,10 @@ pub trait AxisArraysOp {
     }
 
     /// Gets a slice of the array data by key. `None` for a missing key or an empty element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the slice fails or its data cannot be converted to `D`.
     fn get_item_slice<D, S>(&self, key: &str, slice: S) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1091,6 +1322,10 @@ pub trait AxisArraysOp {
     }
 
     /// Iterates over the array data. Empty elements are skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading it or converting it to `D` fails.
     fn iter_item<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<ArrayData>,
@@ -1102,6 +1337,10 @@ pub trait AxisArraysOp {
     }
 
     /// Iterates over slices of the array data. Empty elements are skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading the slice or converting it to `D` fails.
     fn iter_item_slice<'a, D, S>(
         &'a self,
         slice: S,
@@ -1118,6 +1357,11 @@ pub trait AxisArraysOp {
         }))
     }
 
+    /// Iterates over the array data, removing each element after reading it. Empty elements are skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading, converting or removing it fails.
     fn drain<D>(&self) -> Result<impl Iterator<Item = Result<(String, D)>>>
     where
         D: TryFrom<ArrayData>,
@@ -1131,6 +1375,11 @@ pub trait AxisArraysOp {
         }))
     }
 
+    /// Iterates over slices of the array data, removing each element after reading it. Empty elements are skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the collection cannot be opened; each yielded item is an `Err` if reading the slice, converting it or removing the element fails.
     fn drain_slice<'a, D, S>(
         &'a self,
         slice: S,
@@ -1149,6 +1398,10 @@ pub trait AxisArraysOp {
     }
 
     /// Returns an iterator over chunks of the data. `None` for a missing key or an empty element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading the element fails or its data cannot be converted to `D`.
     fn get_item_iter<D>(
         &self,
         key: &str,
@@ -1160,7 +1413,7 @@ pub trait AxisArraysOp {
     {
         Ok(self
             .get(key)?
-            .map(|e| e.iter(chunk_size))
+            .map(|e| e.chunks(chunk_size))
             .transpose()
             .with_context(|| format!("key: {key}"))?
             .flatten())
@@ -1257,6 +1510,10 @@ pub trait ArrayElemOp {
     fn shape(&self) -> Option<Shape>;
 
     /// Reads the array data. `None` for an empty element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data or it cannot be converted to `D`.
     fn read<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1264,6 +1521,10 @@ pub trait ArrayElemOp {
 
     /// Takes the array data, moving it out of the cache if present.
     /// Defaults to [`read`](Self::read) for elements without a cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data or it cannot be converted to `D`.
     fn take<D>(&self) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1273,6 +1534,10 @@ pub trait ArrayElemOp {
     }
 
     /// Gets a slice of the array data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the slice, `slice` is invalid for the array, or the data cannot be converted to `D`.
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1280,6 +1545,10 @@ pub trait ArrayElemOp {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
 
     /// Gets a slice of the data along an axis.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the slice, `slice` is invalid for the array, or the data cannot be converted to `D`.
     fn slice_axis<D, S>(&self, axis: usize, slice: S) -> Result<Option<D>>
     where
         D: TryFrom<ArrayData>,
@@ -1301,7 +1570,11 @@ pub trait ArrayElemOp {
     }
 
     /// Returns an iterator over chunks of the data. `None` for an empty element.
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data or it cannot be converted to `D`.
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
@@ -1319,7 +1592,9 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn is_cached(&self) -> bool {
-        self.lock().as_ref().is_some_and(|x| x.is_cached())
+        self.lock()
+            .as_ref()
+            .is_some_and(super::container::base::InnerArrayElem::is_cached)
     }
 
     fn enable_cache(&self) {
@@ -1335,7 +1610,9 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
     }
 
     fn dtype(&self) -> Option<DataType> {
-        self.lock().as_ref().map(|x| x.dtype())
+        self.lock()
+            .as_ref()
+            .map(super::container::base::InnerArrayElem::dtype)
     }
 
     fn shape(&self) -> Option<Shape> {
@@ -1376,7 +1653,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
             .transpose()
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1431,7 +1708,7 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         self.select(slice.as_ref()).map(Some)
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1481,7 +1758,7 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref().map_or(Ok(None), |x| x.read())
+        self.as_ref().map_or(Ok(None), ArrayElemOp::read)
     }
 
     fn take<D>(&self) -> Result<Option<D>>
@@ -1489,7 +1766,7 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref().map_or(Ok(None), |x| x.take())
+        self.as_ref().map_or(Ok(None), ArrayElemOp::take)
     }
 
     fn slice<D, S>(&self, slice: S) -> Result<Option<D>>
@@ -1501,11 +1778,11 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         self.as_ref().map_or(Ok(None), |x| x.slice(slice))
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        self.as_ref().map_or(Ok(None), |x| x.iter(chunk_size))
+        self.as_ref().map_or(Ok(None), |x| x.chunks(chunk_size))
     }
 }

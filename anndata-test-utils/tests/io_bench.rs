@@ -29,6 +29,7 @@ fn run_case(label: &str, compression: Option<Compression>, csr: &CsMatI<f32, i32
     adata.close().unwrap();
     let write_ms = start.elapsed().as_secs_f64() * 1000.0;
 
+    #[allow(clippy::cast_precision_loss)]
     let size_mb = std::fs::metadata(&file).unwrap().len() as f64 / (1024.0 * 1024.0);
 
     let start = Instant::now();
@@ -55,10 +56,11 @@ fn bench_h5ad_io() {
     let per_row = bench_param("ANNDATA_BENCH_PER_ROW", 500);
 
     let csr = make_csr::<i32>(rows, cols, per_row);
+    #[allow(clippy::cast_precision_loss)]
+    let density = 100.0 * csr.nnz() as f64 / (rows as f64 * cols as f64);
     println!(
-        "\n=== {rows}x{cols}, nnz={}, density={:.2}% ===",
-        csr.nnz(),
-        100.0 * csr.nnz() as f64 / (rows as f64 * cols as f64)
+        "\n=== {rows}x{cols}, nnz={}, density={density:.2}% ===",
+        csr.nnz()
     );
 
     run_case("zstd-5 (default)", Some(Compression::Zst(5)), &csr);

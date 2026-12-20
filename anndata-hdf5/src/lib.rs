@@ -7,10 +7,10 @@ use anndata::{
 };
 
 use anyhow::{Ok, Result, bail};
+use hdf5::types::IntSize::{U1, U2, U4, U8};
 use hdf5::{
     File, Group, H5Type, Location, Selection,
     dataset::Dataset,
-    types::IntSize::*,
     types::{FloatSize, TypeDescriptor, VarLenUnicode},
 };
 use ndarray::{Array, ArrayD, ArrayView, CowArray, Dimension, IxDyn, SliceInfo};
@@ -244,8 +244,7 @@ impl DatasetOp<H5> for H5Dataset {
             TypeDescriptor::Float(FloatSize::U4) => ScalarType::F32,
             TypeDescriptor::Float(FloatSize::U8) => ScalarType::F64,
             TypeDescriptor::Boolean => ScalarType::Bool,
-            TypeDescriptor::VarLenAscii => ScalarType::String,
-            TypeDescriptor::VarLenUnicode => ScalarType::String,
+            TypeDescriptor::VarLenAscii | TypeDescriptor::VarLenUnicode => ScalarType::String,
             ty => bail!("Unsupported type: {ty:?}"),
         };
         Ok(ty)
@@ -301,8 +300,8 @@ impl DatasetOp<H5> for H5Dataset {
                             }
                         };
                         SelectInfoElem::Slice(ndarray::Slice {
-                            start: start as isize,
-                            end: Some(s.end as isize),
+                            start: start.cast_signed(),
+                            end: Some(s.end.cast_signed()),
                             step: s.step.abs(),
                         })
                     }
@@ -338,7 +337,7 @@ impl DatasetOp<H5> for H5Dataset {
             ScalarType::F64 => read_slice_typed!(f64).into(),
             ScalarType::Bool => read_slice_typed!(bool).into(),
             ScalarType::String => read_slice_typed!(VarLenUnicode)
-                .map(|s| s.to_string())
+                .map(ToString::to_string)
                 .into(),
         };
         T::from_dyn_arr(arr)?
@@ -354,7 +353,7 @@ impl DatasetOp<H5> for H5Dataset {
     {
         fn write_array_impl<T, S>(
             container: &H5Dataset,
-            arr: CowArray<'_, T, IxDyn>,
+            arr: &CowArray<'_, T, IxDyn>,
             selection: &[S],
         ) -> Result<()>
         where
@@ -369,20 +368,20 @@ impl DatasetOp<H5> for H5Dataset {
         }
 
         match BackendData::into_dyn_arr(data.into_dyn()) {
-            DynCowArray::U8(x) => write_array_impl(self, x, selection),
-            DynCowArray::U16(x) => write_array_impl(self, x, selection),
-            DynCowArray::U32(x) => write_array_impl(self, x, selection),
-            DynCowArray::U64(x) => write_array_impl(self, x, selection),
-            DynCowArray::I8(x) => write_array_impl(self, x, selection),
-            DynCowArray::I16(x) => write_array_impl(self, x, selection),
-            DynCowArray::I32(x) => write_array_impl(self, x, selection),
-            DynCowArray::I64(x) => write_array_impl(self, x, selection),
-            DynCowArray::F32(x) => write_array_impl(self, x, selection),
-            DynCowArray::F64(x) => write_array_impl(self, x, selection),
-            DynCowArray::Bool(x) => write_array_impl(self, x, selection),
+            DynCowArray::U8(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U16(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::U64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I8(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I16(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::I64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::F32(x) => write_array_impl(self, &x, selection),
+            DynCowArray::F64(x) => write_array_impl(self, &x, selection),
+            DynCowArray::Bool(x) => write_array_impl(self, &x, selection),
             DynCowArray::String(x) => {
-                let data = to_varlen_unicode(x.view())?;
-                write_array_impl(self, data.into(), selection)
+                let data = to_varlen_unicode(&x.view())?;
+                write_array_impl(self, &data.into(), selection)
             }
         }
     }
@@ -538,19 +537,19 @@ impl AttributeOp<H5> for H5Dataset {
 fn write_json_attr(loc: &Location, name: &str, value: &Value) -> Result<()> {
     match value {
         Value::Null => Ok(()),
-        Value::Bool(b) => write_scalar_attr(loc, name, *b),
+        Value::Bool(b) => write_scalar_attr(loc, name, b),
         Value::Number(n) => {
             if let Some(i) = n.as_u64() {
-                write_scalar_attr(loc, name, i)
+                write_scalar_attr(loc, name, &i)
             } else if let Some(i) = n.as_i64() {
-                write_scalar_attr(loc, name, i)
+                write_scalar_attr(loc, name, &i)
             } else if let Some(f) = n.as_f64() {
-                write_scalar_attr(loc, name, f)
+                write_scalar_attr(loc, name, &f)
             } else {
                 bail!("number {n} cannot be converted to u64, i64 or f64")
             }
         }
-        Value::String(s) => write_scalar_attr(loc, name, s.clone()),
+        Value::String(s) => write_scalar_attr(loc, name, s),
         Value::Array(_) => {
             if let Some(x) = json_to_ndarray(value, Value::as_i64)? {
                 write_array_attr(loc, name, &x)
@@ -566,7 +565,7 @@ fn write_json_attr(loc: &Location, name: &str, value: &Value) -> Result<()> {
     }
 }
 
-fn to_varlen_unicode<D: Dimension>(x: ArrayView<String, D>) -> Result<Array<VarLenUnicode, D>> {
+fn to_varlen_unicode<D: Dimension>(x: &ArrayView<String, D>) -> Result<Array<VarLenUnicode, D>> {
     let data: Vec<VarLenUnicode> = x.iter().map(|s| s.parse()).collect::<Result<_, _>>()?;
     Ok(Array::from_shape_vec(x.raw_dim(), data)?)
 }
@@ -591,7 +590,7 @@ fn read_array_attr(loc: &Location, name: &str) -> Result<Value> {
     let result = match attr.dtype()?.to_descriptor()? {
         TypeDescriptor::VarLenUnicode | TypeDescriptor::VarLenAscii => {
             let arr = attr.read::<VarLenUnicode, IxDyn>()?;
-            ndarray_to_json(&arr.map(|s| s.to_string()))
+            ndarray_to_json(&arr.map(ToString::to_string))
         }
         TypeDescriptor::Boolean => ndarray_to_json(&attr.read::<bool, IxDyn>()?),
         TypeDescriptor::Unsigned(_) => ndarray_to_json(&attr.read::<u64, IxDyn>()?),
@@ -624,14 +623,14 @@ where
         DynCowArray::Bool(x) => loc.new_attr_builder().with_data(x.view()).create(name)?,
         DynCowArray::String(x) => {
             let data: Array<VarLenUnicode, Dim> =
-                to_varlen_unicode(x.view())?.into_dimensionality()?;
+                to_varlen_unicode(&x.view())?.into_dimensionality()?;
             loc.new_attr_builder().with_data(data.view()).create(name)?
         }
     };
     Ok(())
 }
 
-fn write_scalar_attr<D: BackendData>(loc: &Location, name: &str, value: D) -> Result<()> {
+fn write_scalar_attr<D: BackendData>(loc: &Location, name: &str, value: &D) -> Result<()> {
     let _ = loc.delete_attr(name);
     match value.as_dyn() {
         DynScalar::U8(x) => loc.new_attr::<u8>().create(name)?.write_scalar(&x)?,
@@ -649,9 +648,9 @@ fn write_scalar_attr<D: BackendData>(loc: &Location, name: &str, value: D) -> Re
             let value_: VarLenUnicode = x.parse()?;
             loc.new_attr::<VarLenUnicode>()
                 .create(name)?
-                .write_scalar(&value_)?
+                .write_scalar(&value_)?;
         }
-    };
+    }
     Ok(())
 }
 

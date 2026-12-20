@@ -1,9 +1,14 @@
-use crate::data::instance::*;
+use crate::data::instance::{is_none_slice, isinstance_of_arr};
 
 use anndata::data::{SelectInfo, SelectInfoElem, Shape};
 use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 
+/// Converts a Python index into a `SelectInfo` for the given `shape`.
+///
+/// # Errors
+///
+/// Returns an error if `ob` is neither a full slice nor a tuple, or one of its elements is not a valid index for its dimension.
 pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectInfo> {
     let ndim = shape.ndim();
     if is_none_slice(ob)? {
@@ -26,10 +31,10 @@ pub fn to_select_info(ob: &Bound<'_, PyAny>, shape: &Shape) -> PyResult<SelectIn
 /// This function handles multiple Python indexing types and converts them to a unified
 /// `SelectInfoElem` representation:
 ///
-/// - **PySlice**: Converts Python slice objects (e.g., `1:5:2`) into a `Slice` with
+/// - **`PySlice`**: Converts Python slice objects (e.g., `1:5:2`) into a `Slice` with
 ///   start, stop, and step values.
 /// - **None**: Represents a full selection (equivalent to `:`).
-/// - **PyInt**: Extracts a single integer index.
+/// - **`PyInt`**: Extracts a single integer index.
 /// - **Boolean NumPy array**: Validates the array has dtype `bool` and matches the
 ///   expected length, then converts to indices via `boolean_mask_to_indices`.
 /// - **Iterable of booleans**: Attempts to extract as a Python iterable of booleans.

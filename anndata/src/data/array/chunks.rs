@@ -16,16 +16,31 @@ pub enum MatrixBuilder<B: Backend> {
 }
 
 impl<B: Backend> MatrixBuilder<B> {
+    /// Start a dense matrix named `name` in `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to create the dataset.
     pub fn new_dense<G: GroupOp<B>>(location: &G, name: &str, dtype: ScalarType) -> Result<Self> {
         Ok(Self::Array(ArrayBuilder::new(location, name, dtype, 2)?))
     }
 
+    /// Start a sparse (CSR) matrix named `name` in `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to create the group or its datasets.
     pub fn new_sparse<G: GroupOp<B>>(location: &G, name: &str, dtype: ScalarType) -> Result<Self> {
         Ok(Self::CsrMatrix(CsrMatrixBuilder::new(
             location, name, dtype,
         )?))
     }
 
+    /// Append a chunk to the matrix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the chunk does not fit the builder (e.g. wrong type or number of columns), or the backend fails to write it.
     pub fn add(&mut self, csr: ArrayData) -> Result<()> {
         match self {
             Self::CsrMatrix(builder) => builder.add(csr),
@@ -33,6 +48,11 @@ impl<B: Backend> MatrixBuilder<B> {
         }
     }
 
+    /// Finish writing and open the result as an array element.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to finalize the data, or the result cannot be opened as an array.
     pub fn finish(self) -> Result<ArrayElem<B>> {
         let container = match self {
             Self::CsrMatrix(builder) => builder.finish(),
@@ -193,6 +213,11 @@ impl<B: Backend> ArrayBuilder<B> {
 }
 
 pub trait ArrayChunk: Selectable {
+    /// Write the chunks from `iter` as one array named `name` in `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `iter` is empty, the chunks are not all of the same kind, the kind is unsupported (dataframes), or the backend fails to write.
     fn write_by_chunk<B, G, I>(iter: I, location: &G, name: &str) -> Result<DataContainer<B>>
     where
         I: Iterator<Item = Self>,
@@ -356,7 +381,7 @@ impl<N: BackendData + std::fmt::Debug, T: BackendData + SpIndex + num::Integer +
     {
         let mut iter = iter.peekable();
         // An empty iterator writes an empty CSR matrix.
-        let is_csr = iter.peek().is_none_or(|m| m.is_csr());
+        let is_csr = iter.peek().is_none_or(sprs::CsMatBase::is_csr);
         let mut writer = CompressedWriter::new(location, name, is_csr)?;
         for mat in iter {
             if mat.is_csr() != is_csr {

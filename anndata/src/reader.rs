@@ -1,4 +1,5 @@
 use crate::data::utils::to_csr_data;
+use crate::data::utils::to_usize;
 use crate::data::{DynIndSparseMatrix, DynSparseMatrix};
 use crate::{AnnDataOp, ArrayData, data::array::DataFrameIndex};
 
@@ -21,6 +22,11 @@ pub struct MMReader {
 }
 
 impl MMReader {
+    /// Open a Matrix Market file for reading (gzip is detected automatically).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be opened.
     pub fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         Ok(Self {
             reader: open_file(path)?,
@@ -30,21 +36,37 @@ impl MMReader {
         })
     }
 
+    /// Read observation names from the first tab-separated column of the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read.
     pub fn obs_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.obs_names = Some(read_names(path)?);
         Ok(self)
     }
 
+    /// Read variable names from the first tab-separated column of the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read.
     pub fn var_names<P: AsRef<Path>>(mut self, path: P) -> Result<Self> {
         self.var_names = Some(read_names(path)?);
         Ok(self)
     }
 
+    #[must_use]
     pub fn is_sorted(mut self) -> Self {
         self.sorted = true;
         self
     }
 
+    /// Read the matrix and write it to `output`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the Matrix Market data is malformed or unsupported, or writing to `output` fails.
     pub fn finish<O: AnnDataOp>(mut self, output: &O) -> Result<()> {
         if self.sorted {
             let (sym_mode, data_type) = read_header(&mut self.reader)?;
@@ -62,7 +84,7 @@ impl MMReader {
                 // errors are taken too, so `try_collect` returns them
                 let row = entries
                     .peeking_take_while(|e| e.as_ref().map_or(true, |&(i, ..)| i == r))
-                    .map_ok(|(_, j, v)| (j as i64, v))
+                    .map(|e| e.and_then(|(_, j, v)| Ok((i64::try_from(j)?, v))))
                     .try_collect()?;
                 if let Some(Ok((i, ..))) = entries.peek() {
                     ensure!(
@@ -159,7 +181,7 @@ pub(crate) enum IoError {
     UnsupportedMatrixMarketFormat,
 }
 
-use self::IoError::*;
+use self::IoError::{BadMatrixMarketFile, UnsupportedMatrixMarketFormat};
 
 impl fmt::Display for IoError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -358,9 +380,9 @@ where
         (rows, cols, entries)
     };
     let nnz_max = if sym_mode == SymmetryMode::General {
-        entries as usize
+        to_usize(entries)
     } else {
-        2 * entries as usize
+        2 * to_usize(entries)
     };
     let mut row_inds = Vec::with_capacity(nnz_max);
     let mut col_inds = Vec::with_capacity(nnz_max);
@@ -399,7 +421,7 @@ where
         if row >= rows || col >= cols {
             return Err(BadMatrixMarketFile);
         }
-        let (row, col) = (row as i64, col as i64);
+        let (row, col) = (row.cast_signed(), col.cast_signed());
         let val: T = parse_value(&mut entry, pattern)?;
         row_inds.push(row);
         col_inds.push(col);
@@ -422,7 +444,7 @@ where
     }
 
     Ok(TriMatI::from_triplets(
-        (rows as usize, cols as usize),
+        (to_usize(rows), to_usize(cols)),
         row_inds,
         col_inds,
         data,

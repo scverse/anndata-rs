@@ -32,6 +32,11 @@ pub struct ExtendableDataset<B: Backend, T> {
 }
 
 impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
+    /// Create an extendable dataset named `name` in `group` with the given capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to create the dataset.
     pub fn with_capacity<G>(group: &G, name: &str, capacity: Shape) -> Result<Self>
     where
         G: GroupOp<B>,
@@ -83,11 +88,12 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
         Ok(())
     }
 
-    pub fn extend<'a, D: RemoveAxis>(
-        &mut self,
-        axis: usize,
-        data: ArrayView<'a, T, D>,
-    ) -> Result<()> {
+    /// Append `data` along `axis`, growing the dataset if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the shapes of the existing data and `data` differ on a non-extended axis, or the backend fails to resize or write the dataset.
+    pub fn extend<D: RemoveAxis>(&mut self, axis: usize, data: ArrayView<'_, T, D>) -> Result<()> {
         if !data.is_empty() {
             let (new_size, slice): (Vec<usize>, SmallVec<[SelectInfoElem; 3]>) = self
                 .size
@@ -115,16 +121,21 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
         Ok(())
     }
 
+    /// Trim the dataset to its final size and return it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to resize the dataset.
     pub fn finish(mut self) -> Result<B::Dataset> {
         self.dataset.reshape(&self.size)?;
         Ok(self.dataset)
     }
 }
 
-/// row and column indexing of csr_matrix
-/// - major_idx: row_idx of csr_matrix, col_idx of csc_matrix
-/// - minor_idx: col_idx of csr_matrix, row_idx of csc_matrix
-/// - len_minor: number of columns/rows of in the csr_matrix/csc_matrix
+/// row and column indexing of `csr_matrix`
+/// - `major_idx`: `row_idx` of `csr_matrix`, `col_idx` of `csc_matrix`
+/// - `minor_idx`: `col_idx` of `csr_matrix`, `row_idx` of `csc_matrix`
+/// - `len_minor`: number of columns/rows of in the `csr_matrix`/`csc_matrix`
 /// - offset: offsets (indptr)
 /// - indices: minor indices
 /// - data: values in the matrix
@@ -152,7 +163,7 @@ where
     let mut new_nnz = 0;
     let new_offsets = std::iter::once(0)
         .chain(major_idx.clone().map(|i| {
-            (offsets[i] as usize..offsets[i + 1] as usize)
+            (to_usize(offsets[i])..to_usize(offsets[i + 1]))
                 .for_each(|jj| new_nnz += minor_idx_count[indices[jj].index_unchecked()]);
             new_nnz as u64
         }))
@@ -182,7 +193,7 @@ where
     major_idx.for_each(|i| {
         let new_start = n;
         // iterate over the columns indices of the current row from the original matrix
-        (offsets[i] as usize..offsets[i + 1] as usize).for_each(|jj| {
+        (to_usize(offsets[i])..to_usize(offsets[i + 1])).for_each(|jj| {
             let j = indices[jj].index_unchecked(); // column index
             let v = &data[jj]; // value
 
@@ -268,6 +279,11 @@ where
     }
 }
 
+/// Build a CSR matrix, falling back to a non-canonical one if column indices are duplicated.
+///
+/// # Errors
+///
+/// Returns an error if the CSR structure is invalid.
 pub fn from_csr_data<T>(
     nrows: usize,
     ncols: usize,
@@ -280,7 +296,7 @@ where
     CsrNonCanonical<T>: Into<ArrayData>,
 {
     match check_format(nrows, ncols, &indptr, &indices) {
-        Ok(_) => {
+        Ok(()) => {
             let indptr_u64 = super::sparse::vec_usize_to_u64(indptr);
             let indices_u64 = super::sparse::vec_usize_to_u64(indices);
             let csr = CsMatI::new((nrows, ncols), indptr_u64, indices_u64, data);
@@ -309,6 +325,7 @@ where
     Ix: Integer + ToPrimitive + Copy,
     Iptr: Integer + ToPrimitive,
 {
+    #[allow(clippy::enum_glob_use)]
     use FormatError::*;
 
     if indptr.len() != nrows + 1 {
@@ -317,8 +334,8 @@ where
 
     // Check that the first and last offsets conform to the specification
     {
-        let first_offset_ok = indptr.first().and_then(|x| x.to_usize()) == Some(0);
-        let last_offset_ok = indptr.last().and_then(|x| x.to_usize()) == Some(indices.len());
+        let first_offset_ok = indptr.first().and_then(ToPrimitive::to_usize) == Some(0);
+        let last_offset_ok = indptr.last().and_then(ToPrimitive::to_usize) == Some(indices.len());
         if !first_offset_ok || !last_offset_ok {
             return Err(InvalidOffsetFirstLast);
         }
@@ -447,8 +464,27 @@ pub(crate) fn alloc_block_size_with_shape(shape: &Shape, total: usize) -> Shape 
     block_size.into()
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "approximate n-th root for a block-size heuristic; result is non-negative and the cast saturates"
+)]
 fn get_block_size(n: usize, total: usize) -> usize {
     (total as f64).powf(1.0 / n as f64).ceil() as usize
+}
+
+const _: () = assert!(usize::BITS >= 64, "anndata-rs needs a 64-bit target");
+
+/// Convert a `u64` (index pointer, shape, …) to `usize`. Lossless: only 64-bit targets are supported.
+#[must_use]
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "64-bit only, asserted above"
+)]
+pub const fn to_usize(x: u64) -> usize {
+    x as usize
 }
 
 #[cfg(test)]

@@ -1,22 +1,25 @@
 use std::collections::HashMap;
 
-use crate::backend::{AttributeOp, Backend, DataContainer, DatasetOp, GroupOp, ScalarType};
+use crate::backend::{
+    AttributeOp, Backend, BackendData, DataContainer, DatasetOp, GroupOp, ScalarType,
+};
 use crate::data::array::{
     CategoricalArray, DynArray,
     slice::{SelectInfoElem, Shape},
 };
 use crate::data::data_traits::*;
 use crate::data::index::{Index, Interval};
+use crate::data::utils::to_usize;
 
 use anyhow::{Context, Result, bail, ensure};
 use itertools::Itertools;
 use log::warn;
 use ndarray::{Array1, Ix1};
 use polars::chunked_array::ChunkedArray;
-use polars::datatypes::DataType;
-use polars::prelude::{Column, DataFrame, Series};
+use polars::datatypes::{DataType, PlSmallStr};
+use polars::prelude::{Column, DataFrame, IdxSize, Series};
 
-use super::{BackendData, SelectInfoBounds};
+use super::SelectInfoBounds;
 
 impl Element for DataFrame {
     fn data_type(&self) -> crate::backend::DataType {
@@ -29,7 +32,7 @@ impl Element for DataFrame {
         let columns: Vec<String> = self
             .get_column_names()
             .into_iter()
-            .map(|x| x.to_string())
+            .map(PlSmallStr::to_string)
             .collect();
         metadata.insert("column-order".to_string(), columns.into());
 
@@ -126,7 +129,7 @@ impl Selectable for DataFrame {
     fn select(&self, info: &SelectInfoBounds) -> Self {
         let (rows, cols) = (&info.as_ref()[0], &info.as_ref()[1]);
         let columns = self.get_column_names();
-        let ridx = rows.iter().map(|x| x as u32).collect();
+        let ridx = rows.iter().map(|x| x as IdxSize).collect();
         self.select(cols.iter().map(|i| columns[i].as_str()))
             .and_then(|df| df.take(&ChunkedArray::from_vec("idx".into(), ridx)))
             .expect("selection was checked against the shape and for duplicate columns")
@@ -210,6 +213,7 @@ impl std::cmp::PartialEq for DataFrameIndex {
 }
 
 impl DataFrameIndex {
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             index_name: "index".to_string(),
@@ -217,22 +221,31 @@ impl DataFrameIndex {
         }
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.index.len()
     }
 
+    #[must_use]
     pub fn get_index(&self, k: &str) -> Option<usize> {
         self.index.get_index(k)
     }
 
+    #[must_use]
     pub fn into_vec(self) -> Vec<String> {
         self.index.into_vec()
     }
 
+    /// Select entries of the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is out of bounds, or has a zero step.
     pub fn select(&self, select: &SelectInfoElem) -> Result<Self> {
         Ok(Self {
             index_name: self.index_name.clone(),
@@ -260,17 +273,17 @@ impl DataFrameIndex {
                 Ok(keys
                     .into_iter()
                     .zip(values.into_iter().map(|row| Interval {
-                        start: row[0] as usize,
-                        end: row[1] as usize,
-                        size: row[2] as usize,
-                        step: row[3] as usize,
+                        start: to_usize(row[0]),
+                        end: to_usize(row[1]),
+                        size: to_usize(row[2]),
+                        step: to_usize(row[3]),
                     }))
                     .collect())
             }
             "range" => {
                 let start: u64 = dataset.get_attr("start")?;
                 let end: u64 = dataset.get_attr("end")?;
-                Ok((start as usize..end as usize).into())
+                Ok((to_usize(start)..to_usize(end)).into())
             }
             x => bail!("Unknown index type: {x}"),
         }
@@ -386,7 +399,7 @@ fn write_column<B: Backend, G: GroupOp<B>>(
             let series = series.str()?;
             if let Some(str_vec) = series
                 .iter()
-                .map(|x| x.map(|s| s.to_string()))
+                .map(|x| x.map(ToString::to_string))
                 .collect::<Option<Vec<_>>>()
             {
                 Array1::from(str_vec).write(location, name)
@@ -428,7 +441,7 @@ fn read_series<B: Backend>(container: &DataContainer<B>) -> Result<Series> {
 fn read_cat_as_series<B: Backend>(container: &DataContainer<B>) -> Result<Series> {
     let group = container.as_group()?;
     let codes: Array1<i32> = group.open_dataset("codes")?.read_array_cast()?;
-    let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as usize) });
+    let codes = codes.mapv(|x| usize::try_from(x).ok());
     let categories = group.open_dataset("categories")?.read_dyn_array()?;
 
     macro_rules! fun {

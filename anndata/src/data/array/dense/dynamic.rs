@@ -142,6 +142,11 @@ macro_rules! impl_dynarray_into_array{
     };
     ($variant:ident, $scalar_ty:ident) => {
         paste! {
+            /// Get the array as the given scalar type.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error if the array has a different scalar type.
             pub fn [<as_ $scalar_ty:lower>](&self) -> Result<&ArrayD<$scalar_ty>> {
                 match self {
                     DynArray::$variant(x) => Ok(x),
@@ -153,16 +158,19 @@ macro_rules! impl_dynarray_into_array{
 }
 
 impl DynArray {
+    #[must_use]
     pub fn ndim(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynArray, ndim)
     }
 
+    #[must_use]
     pub fn shape(&self) -> Shape {
         crate::macros::dyn_map_fun!(self, DynArray, shape)
             .to_vec()
             .into()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynArray, len)
     }
@@ -338,16 +346,19 @@ impl From<DynScalar> for DynCowArray<'_> {
 }
 
 impl DynCowArray<'_> {
+    #[must_use]
     pub fn ndim(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynCowArray, ndim)
     }
 
+    #[must_use]
     pub fn shape(&self) -> Shape {
         crate::macros::dyn_map_fun!(self, DynCowArray, shape)
             .to_vec()
             .into()
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         crate::macros::dyn_map_fun!(self, DynCowArray, len)
     }
@@ -412,6 +423,11 @@ impl_dyn_cowarray_convert!(
 /// `ArrayConvert` trait for converting dynamic arrays to concrete arrays.
 /// The `try_convert` method performs the conversion and returns the result.
 pub trait ArrayConvert<T> {
+    /// Convert the dynamic array into `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the conversion is not possible (e.g. the types are incompatible or a value does not fit the target type).
     fn try_convert(self) -> Result<T>;
 }
 
@@ -488,6 +504,10 @@ impl<D: Dimension> ArrayConvert<Array<f32, D>> for DynArray {
 }
 
 impl<D: Dimension> ArrayConvert<Array<f64, D>> for DynArray {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "i64 and u64 have no lossless conversion to f64"
+    )]
     fn try_convert(self) -> Result<Array<f64, D>> {
         macro_rules! fun {
             (F64, $data:expr) => {
@@ -496,7 +516,6 @@ impl<D: Dimension> ArrayConvert<Array<f64, D>> for DynArray {
             (String, $data:expr) => {
                 bail!("Cannot convert {} to f64 Array", $data.data_type())
             };
-            // i64 and u64 have no lossless conversion to f64
             (I64, $data:expr) => {
                 Ok($data.mapv(|x| x as f64).into_dimensionality()?)
             };
@@ -576,7 +595,7 @@ mod tests {
         // transposed: non-standard layout must still come out in logical order
         let arr = DynArray::I8(src.t().to_owned().into_dyn());
         let res: Array2<u64> = arr.try_convert().unwrap();
-        assert_eq!(res, src.t().mapv(|x| x as u64));
+        assert_eq!(res, src.t().mapv(|x| u64::try_from(x).unwrap()));
         let arr = DynArray::Bool(array![true, false].into_dyn());
         let res: Array1<usize> = arr.try_convert().unwrap();
         assert_eq!(res, array![1, 0]);

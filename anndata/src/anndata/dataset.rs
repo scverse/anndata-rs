@@ -6,7 +6,8 @@ use crate::{
     },
     backend::{Backend, DataContainer, GroupOp, StoreOp},
     container::{
-        Axis, Dim, ElemCollection, Slot, StackedArrayElem, StackedAxisArrays, StackedDataFrame,
+        Axis, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem, StackedAxisArrays,
+        StackedDataFrame,
     },
     data::*,
     traits::{AnnDataOp, ElemCollectionOp},
@@ -42,14 +43,14 @@ impl<B: Backend> std::fmt::Display for AnnDataSet<B> {
             self.annotation.filename().display(),
         )?;
         if !adatas.is_empty() {
-            write!(f, "\ncontains {} AnnData objects", adatas.len(),)?;
+            write!(f, "\ncontains {} AnnData objects", adatas.len())?;
         }
         if let Some(obs) = self
             .annotation
             .obs
             .lock()
             .as_ref()
-            .map(|x| x.get_column_names())
+            .map(InnerDataFrameElem::get_column_names)
             && !obs.is_empty()
         {
             write!(f, "\n    obs: '{}'", obs.into_iter().join("', '"))?;
@@ -59,7 +60,7 @@ impl<B: Backend> std::fmt::Display for AnnDataSet<B> {
             .var
             .lock()
             .as_ref()
-            .map(|x| x.get_column_names())
+            .map(InnerDataFrameElem::get_column_names)
             && !var.is_empty()
         {
             write!(f, "\n    var: '{}'", var.into_iter().join("', '"))?;
@@ -127,6 +128,11 @@ impl<B: Backend> AnnDataSet<B> {
         &self.annotation
     }
 
+    /// Create a new `AnnDataSet` file at `filename` from the given `AnnData` objects.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an input file cannot be read, the shapes or keys are inconsistent, or the annotation file cannot be created.
     pub fn new<T, S, P>(
         data: T,
         filename: P,
@@ -193,7 +199,7 @@ impl<B: Backend> AnnDataSet<B> {
             .map(|x| {
                 let mut filename = x.filename();
                 if use_absolute_path {
-                    filename = std::fs::canonicalize(filename)?
+                    filename = std::fs::canonicalize(filename)?;
                 }
                 anyhow::Ok(filename.display().to_string())
             })
@@ -227,7 +233,7 @@ impl<B: Backend> AnnDataSet<B> {
             n_vars,
             x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
-            obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
+            obsm: StackedAxisArrays::new(Axis::Row, &obsm)?,
         };
 
         Ok(Self {
@@ -236,6 +242,11 @@ impl<B: Backend> AnnDataSet<B> {
         })
     }
 
+    /// Open an existing `AnnDataSet` store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the annotation cannot be opened or the referenced `AnnData` files cannot be located or opened.
     pub fn open<P: AsRef<Path>>(
         file: B::Store,
         adata_files_update: Option<Result<HashMap<String, P>, P>>,
@@ -245,11 +256,11 @@ impl<B: Backend> AnnDataSet<B> {
             .filename()
             .read_link()
             .unwrap_or(annotation.filename())
-            .to_path_buf();
+            .clone();
 
         let adata_files = match adata_files_update {
-            None => update_anndata_locations_by_map(&annotation, HashMap::<String, P>::new())?,
-            Some(Ok(adata_files)) => update_anndata_locations_by_map(&annotation, adata_files)?,
+            None => update_anndata_locations_by_map(&annotation, &HashMap::<String, P>::new())?,
+            Some(Ok(adata_files)) => update_anndata_locations_by_map(&annotation, &adata_files)?,
             Some(Err(dir)) => update_anndata_location_dir(&annotation, dir)?,
         };
 
@@ -272,7 +283,11 @@ impl<B: Backend> AnnDataSet<B> {
         })
     }
 
-    /// Convert AnnDataSet to AnnData object
+    /// Convert `AnnDataSet` to `AnnData` object
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the output file cannot be written or `X` cannot be copied.
     pub fn to_adata<O: Backend, P: AsRef<Path>>(&self, out: P, copy_x: bool) -> Result<AnnData<O>> {
         self.annotation.write::<O, _>(&out, None, None)?;
         let adata = AnnData::open(O::open_rw(&out)?)?;
@@ -284,6 +299,11 @@ impl<B: Backend> AnnDataSet<B> {
         Ok(adata)
     }
 
+    /// Convert a subset of the `AnnDataSet` to an `AnnData` object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is invalid, the output file cannot be written, or `X` cannot be copied.
     pub fn to_adata_select<O, P, S>(&self, select: S, out: P, copy_x: bool) -> Result<AnnData<O>>
     where
         O: Backend,
@@ -298,7 +318,11 @@ impl<B: Backend> AnnDataSet<B> {
         Ok(adata)
     }
 
-    /// Convert AnnDataSet to AnnData object
+    /// Convert `AnnDataSet` to `AnnData` object
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `X` cannot be copied, the dataset is already closed, or the backend fails to close a file.
     pub fn into_adata(self, copy_x: bool) -> Result<AnnData<B>> {
         if copy_x && let Some(x) = &self.anndatas.inner()?.x {
             x.chunked::<ArrayData>(500)?
@@ -310,13 +334,17 @@ impl<B: Backend> AnnDataSet<B> {
             .extract()
             .context("AnnDataSet is already closed")?
             .files
-            .into_iter()
         {
             ann.close()?;
         }
         Ok(self.annotation)
     }
 
+    /// Close the `AnnDataSet` and all `AnnData` files it references.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dataset is already closed or the backend fails to close a file.
     pub fn close(self) -> Result<()> {
         self.annotation.close()?;
         for ann in self
@@ -324,7 +352,6 @@ impl<B: Backend> AnnDataSet<B> {
             .extract()
             .context("AnnDataSet is already closed")?
             .files
-            .into_iter()
         {
             ann.close()?;
         }
@@ -332,17 +359,17 @@ impl<B: Backend> AnnDataSet<B> {
     }
 }
 
-/// Update the locations of AnnData files.
+/// Update the locations of `AnnData` files.
 fn update_anndata_locations_by_map<B: Backend, P: AsRef<Path>>(
     ann: &AnnData<B>,
-    new_locations: HashMap<String, P>,
+    new_locations: &HashMap<String, P>,
 ) -> Result<Vec<(String, PathBuf)>> {
     update_anndata_locations(ann, |key, _| {
         Ok(new_locations.get(key).map(|x| x.as_ref().to_path_buf()))
     })
 }
 
-/// Point AnnData files to the files with the same names in `dir`.
+/// Point `AnnData` files to the files with the same names in `dir`.
 fn update_anndata_location_dir<B: Backend, P: AsRef<Path>>(
     ann: &AnnData<B>,
     dir: P,
@@ -445,34 +472,41 @@ impl<B: Backend> StackedAnnData<B> {
             n_vars,
             x: StackedArrayElem::new_optional(xs)?,
             obs: StackedDataFrame::new(obs)?,
-            obsm: StackedAxisArrays::new(Axis::Row, obsm)?,
+            obsm: StackedAxisArrays::new(Axis::Row, &obsm)?,
         })
     }
 
+    #[must_use]
     pub fn n_obs(&self) -> usize {
         self.n_obs
     }
 
+    #[must_use]
     pub fn n_vars(&self) -> usize {
         self.n_vars
     }
 
+    #[must_use]
     pub fn get_x(&self) -> Option<&StackedArrayElem<B>> {
         self.x.as_ref()
     }
 
+    #[must_use]
     pub fn get_obs(&self) -> &StackedDataFrame<B> {
         &self.obs
     }
 
+    #[must_use]
     pub fn get_obsm(&self) -> &StackedAxisArrays<B> {
         &self.obsm
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }

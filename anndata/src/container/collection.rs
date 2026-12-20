@@ -1,6 +1,6 @@
 use crate::{
     backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers},
-    container::base::*,
+    container::base::{ArrayElem, Elem, Slot, StackedArrayElem},
     data::*,
 };
 
@@ -45,7 +45,7 @@ impl<B: Backend> std::fmt::Display for InnerElemCollection<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let keys = self
             .keys()
-            .map(|x| x.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         write!(f, "Dict with keys: {keys}")
@@ -100,20 +100,32 @@ impl<B: Backend> DerefMut for ElemCollection<B> {
 }
 
 impl<B: Backend> ElemCollection<B> {
+    #[must_use]
     pub fn empty() -> Self {
         Self(Slot::none())
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
+    /// Open the collection stored in `container`, reading all its elements.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the group or one of its elements.
     pub fn new(container: B::Group) -> Result<Self> {
         let data = read_containers(&container, Elem::try_from)?;
         let collection = InnerElemCollection { container, data };
         Ok(Self(Slot::new(collection)))
     }
 
+    /// Delete the collection from the backend and drop it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
     pub fn clear(&self) -> Result<()> {
         self.0
             .lock()
@@ -137,21 +149,24 @@ pub enum Axis {
 
 /// Nullable dimension. None means that the dimension is not set.
 /// Dimension can be set only once. Once set, it cannot be changed.
-/// Dim is wrapped in Arc<Mutex<>> to allow sharing between multiple AxisArrays
+/// Dim is wrapped in Arc<Mutex<>> to allow sharing between multiple `AxisArrays`
 /// and other anndata structures.
-/// Dim is used to ensure that the shapes of arrays added to AnnData are consistent.
+/// Dim is used to ensure that the shapes of arrays added to `AnnData` are consistent.
 #[derive(Debug, Clone)]
 pub struct Dim(Arc<Mutex<Option<usize>>>);
 
 impl Dim {
+    #[must_use]
     pub fn empty() -> Self {
         Self(Arc::new(Mutex::new(None)))
     }
 
+    #[must_use]
     pub fn new(n: usize) -> Self {
         Self(Arc::new(Mutex::new(Some(n))))
     }
 
+    #[must_use]
     pub fn lock(&self) -> DimLock<'_> {
         DimLock(self.0.lock())
     }
@@ -160,10 +175,16 @@ impl Dim {
         self.0.try_lock().map(DimLock)
     }
 
+    #[must_use]
     pub fn get(&self) -> usize {
         self.lock().get()
     }
 
+    /// Set the dimension to `n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the dimension is already set to a different value.
     pub fn try_set(&self, n: usize) -> Result<()> {
         self.lock().try_set(n)
     }
@@ -195,9 +216,8 @@ impl DimLock<'_> {
             && old != n
         {
             bail!("dimension cannot be changed from {old} to {n}");
-        } else {
-            *self.0 = Some(n);
         }
+        *self.0 = Some(n);
         Ok(())
     }
 
@@ -258,7 +278,7 @@ impl<B: Backend> std::fmt::Display for InnerAxisArrays<B> {
         };
         let keys = self
             .keys()
-            .map(|x| x.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         write!(f, "AxisArrays ({ty}) with keys: {keys}")
@@ -371,10 +391,9 @@ impl<B: Backend> InnerAxisArrays<B> {
                 if let Err(e) = self.dim1().and_then(|d| d.try_set(shape[0])) {
                     elem.clear()?;
                     bail!(e)
-                } else {
-                    self.insert(key.to_string(), elem);
-                    Ok(())
                 }
+                self.insert(key.to_string(), elem);
+                Ok(())
             }
             Axis::RowColumn => {
                 if let Err(e) = self
@@ -384,10 +403,9 @@ impl<B: Backend> InnerAxisArrays<B> {
                 {
                     elem.clear()?;
                     bail!(e)
-                } else {
-                    self.insert(key.to_string(), elem);
-                    Ok(())
                 }
+                self.insert(key.to_string(), elem);
+                Ok(())
             }
             Axis::Pairwise => {
                 if shape[0] != shape[1] {
@@ -396,10 +414,9 @@ impl<B: Backend> InnerAxisArrays<B> {
                 } else if let Err(e) = self.dim1().and_then(|d| d.try_set(shape[0])) {
                     elem.clear()?;
                     bail!(e)
-                } else {
-                    self.insert(key.to_string(), elem);
-                    Ok(())
                 }
+                self.insert(key.to_string(), elem);
+                Ok(())
             }
         }
     }
@@ -486,14 +503,21 @@ impl<B: Backend> DerefMut for AxisArrays<B> {
 }
 
 impl<B: Backend> AxisArrays<B> {
+    #[must_use]
     pub fn empty() -> Self {
         Self(Slot::none())
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.lock().as_ref().is_none_or(|x| x.data.is_empty())
     }
 
+    /// Open the axis arrays stored in `group`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the arrays, or their shapes are inconsistent with each other or with `dim1`/`dim2`.
     pub fn new(
         group: B::Group,
         axis: Axis,
@@ -549,6 +573,11 @@ impl<B: Backend> AxisArrays<B> {
         Ok(Self(Slot::new(arrays)))
     }
 
+    /// Delete the arrays from the backend and drop them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
     pub fn clear(&self) -> Result<()> {
         self.0
             .lock()
@@ -596,7 +625,7 @@ impl<B: Backend> std::fmt::Display for StackedAxisArrays<B> {
         let keys = self
             .data
             .keys()
-            .map(|x| x.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         write!(f, "Stacked AxisArrays ({ty}) with keys: {keys}")
@@ -604,6 +633,7 @@ impl<B: Backend> std::fmt::Display for StackedAxisArrays<B> {
 }
 
 impl<B: Backend> StackedAxisArrays<B> {
+    #[must_use]
     pub fn empty(axis: Axis) -> Self {
         Self {
             axis,
@@ -611,12 +641,12 @@ impl<B: Backend> StackedAxisArrays<B> {
         }
     }
 
-    pub(crate) fn new(axis: Axis, arrays: Vec<AxisArrays<B>>) -> Result<Self> {
+    pub(crate) fn new(axis: Axis, arrays: &[AxisArrays<B>]) -> Result<Self> {
         if arrays.iter().any(|x| x.is_none()) {
             return Ok(Self::empty(axis));
         }
 
-        for x in &arrays {
+        for x in arrays {
             ensure!(x.inner()?.axis == axis, "Axis mismatch");
         }
 
@@ -629,7 +659,7 @@ impl<B: Backend> StackedAxisArrays<B> {
         let mut ignore_keys = Vec::new();
         let data = shared_keys
             .into_iter()
-            .flat_map(|k| {
+            .filter_map(|k| {
                 let elems = arrays
                     .iter()
                     .map(|x| x.lock().as_ref()?.get(&k).cloned())
@@ -654,6 +684,7 @@ impl<B: Backend> StackedAxisArrays<B> {
         })
     }
 
+    #[must_use]
     pub fn contains_key(&self, key: &str) -> bool {
         self.data.contains_key(key)
     }

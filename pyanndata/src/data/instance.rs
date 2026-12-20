@@ -29,7 +29,7 @@ pub fn isinstance_of_polars(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
     isinstance_of(obj, "polars", "DataFrame")
 }
 
-pub fn is_none_slice<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+pub fn is_none_slice(obj: &Bound<'_, PyAny>) -> PyResult<bool> {
     let py = obj.py();
     Ok(obj.is_none()
         || obj.is(py.Ellipsis())
@@ -41,6 +41,6 @@ pub fn is_none_slice<'py>(obj: &Bound<'py, PyAny>) -> PyResult<bool> {
             )?)?))
 }
 
-fn is_slice<'py>(obj: &Bound<'py, PyAny>) -> bool {
+fn is_slice(obj: &Bound<'_, PyAny>) -> bool {
     obj.is_instance_of::<pyo3::types::PySlice>()
 }

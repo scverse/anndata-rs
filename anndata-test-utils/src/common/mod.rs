@@ -1,4 +1,7 @@
-use anndata::*;
+use anndata::{
+    AnnData, AnnDataOp, ArrayData, ArrayElemOp, AxisArraysOp, Backend, Data, ElemCollectionOp,
+    HasShape, Selectable,
+};
 
 use anndata::data::index::Interval;
 use anndata::data::{
@@ -18,6 +21,11 @@ use std::ops::Add;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
+/// Run while having a tempdir
+///
+/// # Panics
+///
+/// Panics if tempdir can’t be created
 pub fn with_tmp_dir<T, F: FnMut(PathBuf) -> T>(mut func: F) -> T {
     let dir = tempdir().unwrap();
     let path = dir.path().to_path_buf();
@@ -28,7 +36,11 @@ pub fn with_tmp_dir<T, F: FnMut(PathBuf) -> T>(mut func: F) -> T {
 // Strategies
 //-----------------------------------------------------------------------------
 
-/// Strategy for generating a random AnnData
+/// Strategy for generating a random `AnnData`
+///
+/// # Panics
+///
+/// Panics on IO errors
 pub fn anndata_strat<B: Backend, P: AsRef<Path> + Clone>(
     file: P,
     n_obs: usize,
@@ -167,7 +179,7 @@ pub fn array_strat(shape: &[usize]) -> impl Strategy<Value = ArrayData> + use<> 
     ]
 }
 
-/// Strategy for generating a random CsrMatrix
+/// Strategy for generating a random `CsrMatrix`
 pub fn csr_strat(num_rows: usize, num_cols: usize) -> impl Strategy<Value = ArrayData> {
     let max = num_rows * num_cols;
     let nnz = max / 10;
@@ -185,7 +197,7 @@ pub fn csr_strat(num_rows: usize, num_cols: usize) -> impl Strategy<Value = Arra
     ]
 }
 
-/// Strategy for generating a random CscMatrix
+/// Strategy for generating a random `CscMatrix`
 pub fn csc_strat(num_rows: usize, num_cols: usize) -> impl Strategy<Value = ArrayData> {
     let max = num_rows * num_cols;
     let nnz = max / 10;
@@ -299,11 +311,10 @@ where
 {
     let mut rng = rand::rng();
     let values: Vec<T> = Array::random((nnz,), Uniform::new(low, high).unwrap()).to_vec();
-    let (row_indices, col_indices) = (0..nrow)
-        .cartesian_product(0..ncol)
+    let (row_indices, col_indices) = (0..i32::try_from(nrow).unwrap())
+        .cartesian_product(0..i32::try_from(ncol).unwrap())
         .choose_multiple(&mut rng, nnz)
         .into_iter()
-        .map(|(r, c)| (r as i32, c as i32))
         .unzip();
     TriMatI::from_triplets((nrow, ncol), row_indices, col_indices, values)
 }
@@ -328,13 +339,13 @@ pub fn select_strat(n: usize) -> BoxedStrategy<SelectInfoElem> {
     if n == 0 {
         Just(Vec::new().into()).boxed()
     } else {
-        let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(|i| i.into());
+        let indices = proptest::collection::vec(0..n, 0..2 * n).prop_map(Into::into);
         let step = prop_oneof![Just(1), Just(2), Just(-1), Just(-2)];
         let slice = (0..n, step).prop_flat_map(move |(start, step)| {
             ((start + 1)..=n).prop_map(move |stop| {
                 SelectInfoElem::Slice(ndarray::Slice::new(
-                    start as isize,
-                    Some(stop as isize),
+                    start.cast_signed(),
+                    Some(stop.cast_signed()),
                     step,
                 ))
             })
@@ -347,6 +358,11 @@ pub fn select_strat(n: usize) -> BoxedStrategy<SelectInfoElem> {
 // AnnData operations
 //-----------------------------------------------------------------------------
 
+/// Check if anndatas are equal
+///
+/// # Errors
+///
+/// On IO failure
 pub fn anndata_eq<B1: Backend, B2: Backend>(
     adata1: &AnnData<B1>,
     adata2: &AnnData<B2>,
@@ -467,6 +483,11 @@ fn sparse_select<N: Clone, I: SpIndex>(
     }
 }
 
+/// Chunk array data
+///
+/// # Panics
+///
+/// Panics if `chunk_size` is - or `arr` is 0D.
 pub fn array_chunks(
     arr: &ArrayData,
     chunk_size: usize,

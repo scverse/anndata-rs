@@ -67,7 +67,7 @@ macro_rules! proc_py_numeric {
 }
 
 /// Extract each element as a string, returning the first error.
-fn extract_strings(py: Python<'_>, arr: ArrayViewD<'_, Py<PyAny>>) -> PyResult<ArrayD<String>> {
+fn extract_strings(py: Python<'_>, arr: &ArrayViewD<'_, Py<PyAny>>) -> PyResult<ArrayD<String>> {
     let mut err = None;
     let out = arr.map(|x| {
         x.extract::<String>(py).unwrap_or_else(|e| {
@@ -87,10 +87,10 @@ pub(super) fn to_array(ob: &Bound<'_, PyAny>) -> PyResult<DynArray> {
             .getattr("astype")?
             .call1(("object",))?
             .extract::<PyReadonlyArrayDyn<Py<PyAny>>>()?;
-        extract_strings(py, arr.as_array())?.into()
+        extract_strings(py, &arr.as_array())?.into()
     } else if dtype == "O" {
         let arr = ob.extract::<PyReadonlyArrayDyn<Py<PyAny>>>()?;
-        extract_strings(py, arr.as_array())?.into()
+        extract_strings(py, &arr.as_array())?.into()
     } else {
         let ty = ob.getattr("dtype")?.getattr("name")?;
         let ty = ty.extract::<&str>()?;
@@ -172,8 +172,8 @@ pub(super) fn to_csr_noncanonical(ob: &Bound<'_, PyAny>) -> PyResult<DynCsrNonCa
     Ok(csr)
 }
 
-pub(super) fn arr_to_py<'py>(arr: DynArray, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    let res = match arr {
+pub(super) fn arr_to_py(arr: DynArray, py: Python<'_>) -> Bound<'_, PyAny> {
+    match arr {
         DynArray::I8(arr) => arr.into_pyarray(py).into_any(),
         DynArray::I16(arr) => arr.into_pyarray(py).into_any(),
         DynArray::I32(arr) => arr.into_pyarray(py).into_any(),
@@ -189,8 +189,7 @@ pub(super) fn arr_to_py<'py>(arr: DynArray, py: Python<'py>) -> PyResult<Bound<'
             .mapv(|x| PyString::new(py, &x).into_any().unbind())
             .into_pyarray(py)
             .into_any(),
-    };
-    Ok(res)
+    }
 }
 
 /// Build a `scipy.sparse.{format}_matrix` from its raw parts.
@@ -213,14 +212,11 @@ fn scipy_sparse<'py, T: numpy::Element, Ix: numpy::Element>(
 }
 
 /// Convert a CSR or CSC matrix to the matching scipy type.
-pub(super) fn sparse_to_py<'py>(
-    mat: DynIndSparseMatrix,
-    py: Python<'py>,
-) -> PyResult<Bound<'py, PyAny>> {
-    fn helper<'py, T: numpy::Element, Ix: numpy::Element + sprs::SpIndex>(
+pub(super) fn sparse_to_py(mat: DynIndSparseMatrix, py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    fn helper<T: numpy::Element, Ix: numpy::Element + sprs::SpIndex>(
         mat: CsMatI<T, Ix, u64>,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+        py: Python<'_>,
+    ) -> PyResult<Bound<'_, PyAny>> {
         let format = if mat.is_csr() { "csr" } else { "csc" };
         scipy_sparse(py, format, mat.shape(), mat.into_raw_storage())
     }
@@ -252,14 +248,14 @@ pub(super) fn sparse_to_py<'py>(
     }
 }
 
-pub(super) fn csr_noncanonical_to_py<'py>(
+pub(super) fn csr_noncanonical_to_py(
     csr: DynCsrNonCanonical,
-    py: Python<'py>,
-) -> PyResult<Bound<'py, PyAny>> {
-    fn helper<'py, T: numpy::Element>(
+    py: Python<'_>,
+) -> PyResult<Bound<'_, PyAny>> {
+    fn helper<T: numpy::Element>(
         csr: CsrNonCanonical<T>,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+        py: Python<'_>,
+    ) -> PyResult<Bound<'_, PyAny>> {
         let shape = (csr.nrows(), csr.ncols());
         scipy_sparse(py, "csr", shape, csr.disassemble())
     }

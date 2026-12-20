@@ -51,12 +51,22 @@ impl<'py> IntoPyObject<'py> for PyAnnData<'py> {
 }
 
 impl<'py> PyAnnData<'py> {
+    /// Create an empty in-memory Python `AnnData`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the `anndata` Python package cannot be imported or `anndata.AnnData()` fails.
     pub fn new(py: Python<'py>) -> PyResult<Self> {
         PyModule::import(py, "anndata")?
             .call_method0("AnnData")?
             .extract()
     }
 
+    /// Copy a backed `AnnData` (or the fields selected by `partial`) into a Python `AnnData`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading from `inner` fails or setting a field on the Python `AnnData` fails.
     pub fn from_anndata<B: Backend>(
         py: Python<'py>,
         inner: &anndata::AnnData<B>,
@@ -127,7 +137,7 @@ impl<'py> AnnDataOp for PyAnnData<'py> {
         I: Iterator<Item = D>,
         D: Into<ArrayData>,
     {
-        let array = Stackable::vstack(iter.map(|x| x.into()))?;
+        let array = Stackable::vstack(iter.map(Into::into))?;
         let shape = array.shape();
         self.set_n_obs(shape[0])?;
         self.set_n_vars(shape[1])?;
@@ -385,7 +395,11 @@ pub struct PyArrayIterator<D> {
 
 impl<D> PyArrayIterator<D> {
     pub(crate) fn new(array: PyArrayData, chunk_size: usize) -> PyResult<Self> {
-        let total_rows = array.shape()[0];
+        let Some(&total_rows) = array.shape().as_ref().iter().next() else {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Cannot iterate 0D array",
+            ));
+        };
         Ok(Self {
             array,
             chunk_size,
@@ -551,7 +565,7 @@ impl<'py> AxisArraysOp for AxisArrays<'py> {
         I: Iterator<Item = D>,
         D: ArrayChunk + Into<ArrayData>,
     {
-        let array = Stackable::vstack(data.map(|x| x.into()))?;
+        let array = Stackable::vstack(data.map(Into::into))?;
         let shape = array.shape();
         if self.axis == 0 {
             self.adata.set_n_obs(shape[0])?;
@@ -661,7 +675,7 @@ impl ArrayElemOp for ArrayElem<'_> {
         }
     }
 
-    fn iter<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    fn chunks<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,

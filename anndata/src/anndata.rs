@@ -7,7 +7,9 @@ use elem_io::{new_mapping, open_layers, open_obsm, open_obsp, open_varm, open_va
 use crate::{
     ArrayElemOp, AxisArraysOp, ElemCollectionOp,
     backend::{Backend, DataContainer, GroupOp, StoreOp},
-    container::{ArrayElem, AxisArrays, DataFrameElem, Dim, ElemCollection, Slot},
+    container::{
+        ArrayElem, AxisArrays, DataFrameElem, Dim, ElemCollection, InnerDataFrameElem, Slot,
+    },
     data::*,
     traits::AnnDataOp,
 };
@@ -62,12 +64,20 @@ impl<B: Backend> std::fmt::Display for AnnData<B> {
             self.n_vars.get(),
             self.filename().display()
         )?;
-        if let Some(obs) = self.obs.lock().as_ref().map(|x| x.get_column_names())
+        if let Some(obs) = self
+            .obs
+            .lock()
+            .as_ref()
+            .map(InnerDataFrameElem::get_column_names)
             && !obs.is_empty()
         {
             write!(f, "\n    obs: '{}'", obs.into_iter().join("', '"))?;
         }
-        if let Some(var) = self.var.lock().as_ref().map(|x| x.get_column_names())
+        if let Some(var) = self
+            .var
+            .lock()
+            .as_ref()
+            .map(InnerDataFrameElem::get_column_names)
             && !var.is_empty()
         {
             write!(f, "\n    var: '{}'", var.into_iter().join("', '"))?;
@@ -122,7 +132,11 @@ impl<B: Backend> AnnData<B> {
         &self.var
     }
 
-    /// Open an existing AnnData store.
+    /// Open an existing `AnnData` store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the store cannot be read, e.g. a field is malformed or the shapes of fields disagree.
     pub fn open(file: B::Store) -> Result<Self> {
         let n_obs = Dim::empty();
         let n_vars = Dim::empty();
@@ -203,7 +217,11 @@ impl<B: Backend> AnnData<B> {
         })
     }
 
-    /// Create a new AnnData file.
+    /// Create a new `AnnData` file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be created or its groups cannot be initialized.
     pub fn new<P: AsRef<Path>>(filename: P) -> Result<Self> {
         let file = B::new(filename)?;
         let n_obs = Dim::empty();
@@ -224,7 +242,7 @@ impl<B: Backend> AnnData<B> {
         })
     }
 
-    /// Write the AnnData object to a new file.
+    /// Write the `AnnData` object to a new file.
     ///
     /// # Arguments
     ///
@@ -235,6 +253,10 @@ impl<B: Backend> AnnData<B> {
     /// * `chunk_size` - If None, writes the entire data matrix at once. Otherwise,
     ///   writes the data matrix in chunks of the specified size.
     ///   This can be useful for saving large datasets that do not fit into memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the output file cannot be created or a field cannot be read or written.
     pub fn write<O: Backend, P: AsRef<Path>>(
         &self,
         filename: P,
@@ -267,7 +289,7 @@ impl<B: Backend> AnnData<B> {
 
         if saved_fields.contains("X") {
             if let Some(chunk_size) = chunk_size {
-                if let Some(chunks) = self.x.iter::<ArrayData>(chunk_size)? {
+                if let Some(chunks) = self.x.chunks::<ArrayData>(chunk_size)? {
                     chunks
                         .map_ok(|x| x.0)
                         .process_results(|iter| adata.set_x_from_iter(iter))??;
@@ -311,7 +333,11 @@ impl<B: Backend> AnnData<B> {
         adata.close()
     }
 
-    /// Write a subset of the AnnData object to a new file.
+    /// Write a subset of the `AnnData` object to a new file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection has fewer than two axes or is out of bounds, or a field cannot be read or written.
     pub fn write_select<O, S, P>(&self, selection: S, filename: P) -> Result<()>
     where
         O: Backend,
@@ -366,12 +392,16 @@ impl<B: Backend> AnnData<B> {
         adata.close()
     }
 
-    /// Get the filename of the AnnData file.
+    /// Get the filename of the `AnnData` file.
     pub fn filename(&self) -> PathBuf {
         self.file.filename()
     }
 
-    /// Close the AnnData object and release all resources.
+    /// Close the `AnnData` object and release all resources.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to close the file.
     pub fn close(self) -> Result<()> {
         macro_rules! close {
             ($($name:ident),*) => {
@@ -388,7 +418,11 @@ impl<B: Backend> AnnData<B> {
         self.file.close()
     }
 
-    /// Subset the AnnData object based on a selection.
+    /// Subset the `AnnData` object based on a selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the selection is not 2D or is out of bounds, or a field cannot be subset.
     pub fn subset<S>(&self, selection: S) -> Result<()>
     where
         S: AsRef<[SelectInfoElem]>,

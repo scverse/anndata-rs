@@ -44,6 +44,7 @@ fn bench_sparse_full_read_zarr() {
     let bytes_per_read = std::mem::size_of_val(csr.data())
         + std::mem::size_of_val(csr.indices())
         + std::mem::size_of_val(csr.indptr().raw_storage());
+    #[allow(clippy::cast_precision_loss)]
     let mib_per_read = bytes_per_read as f64 / (1024.0 * 1024.0);
     println!(
         "payload {mib_per_read:.2} MiB/read, throughput {:.2} MiB/s",
@@ -68,10 +69,10 @@ fn bench_write<B: Backend>() {
         csr_i64.nnz()
     );
     time_it("write CsMatI<f32,i64,u64> (narrowed)", repeats, || {
-        adata.set_x(&csr_i64).unwrap()
+        adata.set_x(&csr_i64).unwrap();
     });
     time_it("write CsMatI<f32,i32,u64>", repeats, || {
-        adata.set_x(&csr_i32).unwrap()
+        adata.set_x(&csr_i32).unwrap();
     });
 }
 
@@ -138,7 +139,7 @@ fn bench_real_pbmc_5k_zarr() {
 fn bench_raw_parts<B: Backend, P: BackendData>(
     path_var: &str,
     default_path: &str,
-) -> (B::Dataset, B::Dataset, B::Dataset, Vec<u64>, usize) {
+) -> (B::Dataset, B::Dataset, B::Dataset, Vec<u64>, u32) {
     let path = std::env::var(path_var).unwrap_or_else(|_| default_path.to_string());
     let repeats = bench_param("ANNDATA_BENCH_REPEATS", 20);
     let group = B::open(&path).unwrap().open_group("X").unwrap();
@@ -186,7 +187,10 @@ fn bench_real_pbmc_5k_zarr_raw_parts() {
 fn bench_real_pbmc_5k_h5_raw_parts() {
     let (data_ds, indices_ds, indptr_ds, shape, repeats) =
         bench_raw_parts::<H5, u64>("ANNDATA_BENCH_H5AD", "data/pbmc_5k.h5ad");
-    let shape = (shape[0] as usize, shape[1] as usize);
+    let shape = (
+        usize::try_from(shape[0]).unwrap(),
+        usize::try_from(shape[1]).unwrap(),
+    );
     let read_parts = || {
         let data = data_ds.read_array::<i64, Ix1>().unwrap();
         let indices = indices_ds.read_array::<i32, Ix1>().unwrap();

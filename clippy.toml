@@ -1,1 +1,3 @@
 allow-unwrap-in-tests = true
+# modules re-exporting traits/types meant to be glob-imported
+allowed-wildcard-imports = ["backend", "data", "data_traits"]
