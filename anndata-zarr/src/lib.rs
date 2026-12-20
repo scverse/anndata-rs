@@ -628,7 +628,7 @@ fn compute_shard_shape(chunk_size: &[u64], element_size: u64, shape: &[u64]) -> 
     if bytes_per_chunk > TARGET_SHARD_SIZE {
         return chunk_size.to_vec();
     }
-    let num_axes = chunk_size.len() as u32;
+    let num_axes = chunk_size.len().try_into().expect("too many axes");
     let mut chunks_per_shard = 1u64;
     while (bytes_per_chunk * (chunks_per_shard + 1).pow(num_axes)) <= TARGET_SHARD_SIZE
         && chunk_size

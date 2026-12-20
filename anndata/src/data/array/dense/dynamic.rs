@@ -504,6 +504,10 @@ impl<D: Dimension> ArrayConvert<Array<f32, D>> for DynArray {
 }
 
 impl<D: Dimension> ArrayConvert<Array<f64, D>> for DynArray {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "i64 and u64 have no lossless conversion to f64"
+    )]
     fn try_convert(self) -> Result<Array<f64, D>> {
         macro_rules! fun {
             (F64, $data:expr) => {
@@ -512,7 +516,6 @@ impl<D: Dimension> ArrayConvert<Array<f64, D>> for DynArray {
             (String, $data:expr) => {
                 bail!("Cannot convert {} to f64 Array", $data.data_type())
             };
-            // i64 and u64 have no lossless conversion to f64
             (I64, $data:expr) => {
                 Ok($data.mapv(|x| x as f64).into_dimensionality()?)
             };

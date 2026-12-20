@@ -231,7 +231,7 @@ impl Writable for CategoricalArray {
         self.metadata().save(&mut group)?;
 
         self.codes
-            .map(|x| x.map_or(-1, |x| x as i32))
+            .map(|x| x.map_or(-1, u32::cast_signed))
             .write(&group, "codes")?;
         self.categories.view().write(&group, "categories")?;
 
@@ -263,13 +263,20 @@ impl Selectable for CategoricalArray {
 
 impl WritableArray for CategoricalArray {}
 
+impl CategoricalArray {
+    /// Read `categories` from `group` and pair them with already-read `codes` (negative = missing).
+    fn read_with_codes<B: Backend>(group: &impl GroupOp<B>, codes: &ArrayD<i32>) -> Result<Self> {
+        let codes = codes.mapv(|x| u32::try_from(x).ok());
+        let categories = group.open_dataset("categories")?.read_array()?;
+        Ok(CategoricalArray { codes, categories })
+    }
+}
+
 impl Readable for CategoricalArray {
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
         let group = container.as_group()?;
-        let codes: ArrayD<i32> = group.open_dataset("codes")?.read_array_cast()?;
-        let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as u32) });
-        let categories = group.open_dataset("categories")?.read_array()?;
-        Ok(CategoricalArray { codes, categories })
+        let codes = group.open_dataset("codes")?.read_array_cast()?;
+        Self::read_with_codes(group, &codes)
     }
 }
 
@@ -286,10 +293,8 @@ impl ReadableArray for CategoricalArray {
         S: AsRef<SelectInfoElem>,
     {
         let group = container.as_group()?;
-        let codes: ArrayD<i32> = group.open_dataset("codes")?.read_array_slice(info)?;
-        let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as u32) });
-        let categories = group.open_dataset("categories")?.read_array()?;
-        Ok(CategoricalArray { codes, categories })
+        let codes = group.open_dataset("codes")?.read_array_slice(info)?;
+        Self::read_with_codes(group, &codes)
     }
 }
 

@@ -17,7 +17,7 @@ use log::warn;
 use ndarray::{Array1, Ix1};
 use polars::chunked_array::ChunkedArray;
 use polars::datatypes::{DataType, PlSmallStr};
-use polars::prelude::{Column, DataFrame, Series};
+use polars::prelude::{Column, DataFrame, IdxSize, Series};
 
 use super::SelectInfoBounds;
 
@@ -129,7 +129,7 @@ impl Selectable for DataFrame {
     fn select(&self, info: &SelectInfoBounds) -> Self {
         let (rows, cols) = (&info.as_ref()[0], &info.as_ref()[1]);
         let columns = self.get_column_names();
-        let ridx = rows.iter().map(|x| x as u32).collect();
+        let ridx = rows.iter().map(|x| x as IdxSize).collect();
         self.select(cols.iter().map(|i| columns[i].as_str()))
             .and_then(|df| df.take(&ChunkedArray::from_vec("idx".into(), ridx)))
             .expect("selection was checked against the shape and for duplicate columns")
@@ -441,7 +441,7 @@ fn read_series<B: Backend>(container: &DataContainer<B>) -> Result<Series> {
 fn read_cat_as_series<B: Backend>(container: &DataContainer<B>) -> Result<Series> {
     let group = container.as_group()?;
     let codes: Array1<i32> = group.open_dataset("codes")?.read_array_cast()?;
-    let codes = codes.mapv(|x| if x < 0 { None } else { Some(x as usize) });
+    let codes = codes.mapv(|x| usize::try_from(x).ok());
     let categories = group.open_dataset("categories")?.read_dyn_array()?;
 
     macro_rules! fun {

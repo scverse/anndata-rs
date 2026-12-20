@@ -202,7 +202,10 @@ impl MinorLookup {
                     duplicated = true;
                     break;
                 }
-                table[idx] = pos as u32;
+                #[allow(clippy::cast_possible_truncation, reason = "sel_len < NOT_SELECTED")]
+                {
+                    table[idx] = pos as u32;
+                }
             }
             if !duplicated {
                 return Self::Dense(table);

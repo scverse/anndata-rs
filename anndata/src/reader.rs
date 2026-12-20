@@ -421,7 +421,7 @@ where
         if row >= rows || col >= cols {
             return Err(BadMatrixMarketFile);
         }
-        let (row, col) = (row as i64, col as i64);
+        let (row, col) = (row.cast_signed(), col.cast_signed());
         let val: T = parse_value(&mut entry, pattern)?;
         row_inds.push(row);
         col_inds.push(col);
