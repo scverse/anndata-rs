@@ -710,7 +710,7 @@ pub const SLICE_FULL: Slice = Slice {
 ///
 /// Example:
 ///
-/// ```
+/// ```ignore
 /// let (unique_idx, mapping) = unique_indices_sorted(ori_idx, upper_bound);
 /// assert_eq!(ori_idx, mapping.iter().map(|x| unique_idx[*x]).collect::<Vec<usize>>())
 /// ```

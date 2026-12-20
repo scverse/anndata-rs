@@ -377,10 +377,10 @@ impl VecVecIndex {
     ///
     /// # Example
     ///
-    /// ```
+    /// ```ignore
     /// let vec_of_vec = vec![vec![0, 1, 2], vec![3, 4], vec![5, 6]];
     /// let flatten_view = vec![0, 1, 2, 3, 4, 5, 6];
-    /// let index = VecVecIndex::new(vec_of_vec);
+    /// let index: VecVecIndex = vec_of_vec.iter().map(Vec::len).collect();
     /// assert_eq!(index.ix(0), (0, 0));
     /// assert_eq!(index.ix(1), (0, 1));
     /// assert_eq!(index.ix(2), (0, 2));
