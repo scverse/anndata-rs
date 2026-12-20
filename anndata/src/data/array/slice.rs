@@ -304,7 +304,7 @@ impl SelectInfoElem {
                 Ok(())
             }),
             SelectInfoElem::Slice(slice) => slice.end.map_or(Ok(()), |end| {
-                if end > bound as isize {
+                if usize::try_from(end).is_ok_and(|end| end > bound) {
                     bail!("slice end out of bounds: {end} >= {bound}")
                 }
                 Ok(())
@@ -666,12 +666,10 @@ impl SliceBounds {
     /// Constructs a new `SliceBounds` from a `Slice` and an axis bound.
     pub(crate) fn new(slice: &Slice, bound: usize) -> Self {
         fn convert(x: isize, d: usize) -> usize {
-            if x < 0 {
+            usize::try_from(x).unwrap_or_else(|_| {
                 // Like Python, negative indices before the start clamp to 0.
                 d.saturating_add_signed(x)
-            } else {
-                x as usize
-            }
+            })
         }
 
         let start = convert(slice.start, bound).min(bound);
@@ -691,11 +689,11 @@ impl SliceBounds {
     }
 
     pub(crate) fn index(&self, i: usize) -> usize {
-        if self.step > 0 {
-            self.start + i * self.step as usize
+        if let Ok(step) = usize::try_from(self.step) {
+            self.start + i * step
         } else {
             self.end
-                .checked_sub(1 + i * (-self.step) as usize)
+                .checked_sub(1 + i * self.step.unsigned_abs())
                 .expect("index is within the slice length")
         }
     }

@@ -898,6 +898,7 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
 }
 
 #[cfg(test)]
+#[allow(clippy::cast_precision_loss, reason = "arbitrary test data")]
 mod sparse_tests {
     use super::*;
     use sprs::CsMatI;
@@ -938,7 +939,7 @@ mod sparse_tests {
                 let mut row: Vec<usize> = (0..cols).filter(|c| (c + r) % 3 == 0).collect();
                 row.sort_unstable();
                 for c in row {
-                    indices.push(c as i32);
+                    indices.push(i32::try_from(c).unwrap());
                     data.push((r * cols + c) as f64 + 0.5);
                 }
             }

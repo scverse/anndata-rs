@@ -255,6 +255,7 @@ pub trait ArrayArithmetic: HasShape {
     fn sum(&self) -> f64;
 
     /// Compute the mean of all elements in the array
+    #[expect(clippy::cast_precision_loss, reason = "lossy only above 2^53 elements")]
     fn mean(&self) -> f64 {
         let total_elements: usize = self.shape().as_ref().iter().product();
         if total_elements == 0 {
@@ -278,6 +279,7 @@ pub trait ArrayArithmetic: HasShape {
     /// # Errors
     ///
     /// Returns an error if `axis` is out of bounds.
+    #[expect(clippy::cast_precision_loss, reason = "lossy only above 2^53 elements")]
     fn mean_axis(&self, axis: usize) -> Result<ArrayD<f64>> {
         let mut sum_result = self.sum_axis(axis)?;
         let axis_size = self.shape()[axis];

@@ -595,7 +595,7 @@ mod tests {
         // transposed: non-standard layout must still come out in logical order
         let arr = DynArray::I8(src.t().to_owned().into_dyn());
         let res: Array2<u64> = arr.try_convert().unwrap();
-        assert_eq!(res, src.t().mapv(|x| x as u64));
+        assert_eq!(res, src.t().mapv(|x| u64::try_from(x).unwrap()));
         let arr = DynArray::Bool(array![true, false].into_dyn());
         let res: Array1<usize> = arr.try_convert().unwrap();
         assert_eq!(res, array![1, 0]);

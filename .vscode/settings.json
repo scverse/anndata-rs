@@ -15,4 +15,7 @@
     "rust-analyzer.check.command": "clippy",
     // shared with the prek clippy hook, so neither invalidates maturin’s pyo3 build in target/
     "rust-analyzer.cargo.targetDir": "target/clippy",
+    // `-p <crate>` alone resolves different polars features than `cargo test --all-targets` and rebuilds them.
+    // TODO: replace with `resolver.feature-unification = "workspace"` in .cargo/config.toml once stable (`-Zfeature-unification`)
+    "rust-analyzer.runnables.extraArgs": ["--workspace"],
 }

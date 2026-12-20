@@ -416,8 +416,8 @@ impl VecVecIndex {
             res.insert(
                 outer_start,
                 Slice {
-                    start: inner_start as isize,
-                    end: Some(inner_end as isize),
+                    start: inner_start.cast_signed(),
+                    end: Some(inner_end.cast_signed()),
                     step: slice.step,
                 }
                 .into(),
@@ -426,7 +426,7 @@ impl VecVecIndex {
             res.insert(
                 outer_start,
                 Slice {
-                    start: inner_start as isize,
+                    start: inner_start.cast_signed(),
                     end: None,
                     step: slice.step,
                 }
@@ -436,7 +436,7 @@ impl VecVecIndex {
                 outer_end,
                 Slice {
                     start: 0,
-                    end: Some(inner_end as isize),
+                    end: Some(inner_end.cast_signed()),
                     step: slice.step,
                 }
                 .into(),

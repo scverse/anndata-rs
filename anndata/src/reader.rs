@@ -84,7 +84,7 @@ impl MMReader {
                 // errors are taken too, so `try_collect` returns them
                 let row = entries
                     .peeking_take_while(|e| e.as_ref().map_or(true, |&(i, ..)| i == r))
-                    .map_ok(|(_, j, v)| (j as i64, v))
+                    .map(|e| e.and_then(|(_, j, v)| Ok((i64::try_from(j)?, v))))
                     .try_collect()?;
                 if let Some(Ok((i, ..))) = entries.peek() {
                     ensure!(
