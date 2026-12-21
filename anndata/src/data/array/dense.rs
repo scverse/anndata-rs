@@ -128,7 +128,7 @@ impl<T: Clone, D: RemoveAxis> Stackable for Array<T, D> {
 
 impl<T: BackendData, D: Dimension> Readable for Array<T, D> {
     fn read<B: Backend>(container: &DataContainer<B>) -> Result<Self> {
-        container.as_dataset()?.read_array::<T, D>()
+        container.as_dataset()?.read_array_cast::<T, D>()
     }
 }
 
@@ -142,7 +142,7 @@ impl<T: BackendData, D: Dimension> ReadableArray for Array<T, D> {
         B: Backend,
         S: AsRef<SelectInfoElem>,
     {
-        container.as_dataset()?.read_array_slice(info)
+        container.as_dataset()?.read_array_slice_cast(info)
     }
 }
 

@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use itertools::Itertools;
 use num::Integer;
 use num::traits::{FromPrimitive, ToPrimitive};
-use sprs::CsMatI;
+use sprs::{CsMatI, SpIndex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatError {

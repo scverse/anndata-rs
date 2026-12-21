@@ -11,9 +11,8 @@ use anndata::concat::{JoinType, concat};
 use anndata::data::{DataFrameIndex, DynIndSparseMatrix, DynSparseMatrix, SelectInfoElem};
 use anndata::{
     AnnData, AnnDataOp, AnnDataSet, ArrayData, ArrayElemOp, AxisArraysOp, Backend, Data,
-    DataFrameElem, ElemCollectionOp, data, data::CsrNonCanonical,
+    DataFrameElem, ElemCollectionOp, data::CsrNonCanonical,
 };
-use data::ArrayConvert;
 use itertools::Itertools as _;
 use ndarray::{Array, Array2};
 use ndarray_rand::RandomExt;
@@ -87,6 +86,7 @@ where
     F: Fn() -> T,
     T: AnnDataOp,
 {
+    type Csr = CsMatI<f64, u64, u64>;
     let adata = adata_gen();
 
     let arr = Array2::<i32>::zeros((0, 0));
@@ -100,11 +100,47 @@ where
     let _: Array2<f64> = adata
         .x()
         .unwrap()
-        .read::<ArrayData>()
+        .read_as()
+        .expect("data type casting failed")
+        .unwrap();
+
+    // Sparse values and index types are converted too, one storage block at a time
+    drop(adata);
+    let adata = adata_gen();
+    let csr = CsMatI::<i32, i32, u64>::new((2, 3), vec![0, 2, 3], vec![0, 2, 1], vec![1, 2, 3]);
+    let config = get_default_write_config();
+    set_default_write_config(WriteConfig {
+        block_size: Some(1.into()),
+        ..config.clone()
+    });
+    adata.set_x(&csr).unwrap();
+    set_default_write_config(config);
+    let expected = Csr::new((2, 3), vec![0, 2, 3], vec![0, 2, 1], vec![1.0, 2.0, 3.0]);
+    let row1 = Csr::new((1, 3), vec![0, 1], vec![1], vec![3.0]);
+    let x = adata.x().unwrap();
+    assert_eq!(x.read_as::<Csr>().unwrap().unwrap(), expected);
+    let sliced = x.slice_axis_as::<Csr, _>(0, SelectInfoElem::from(1..2));
+    assert_eq!(sliced.unwrap().unwrap(), row1);
+    let chunks: Vec<_> = (x.chunks_as::<Csr>(1).unwrap().unwrap())
+        .map(|c| c.unwrap().0)
+        .collect();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[1], row1);
+
+    // Index selections are converted in groups of rows too
+    let dense = Array2::from_shape_vec((2, 2), vec![1i32, 2, 3, 4]).unwrap();
+    let config = get_default_write_config();
+    set_default_write_config(WriteConfig {
+        block_size: Some(vec![1, 2].into()),
+        ..config.clone()
+    });
+    adata.obsm().unwrap().add("dense", dense).unwrap();
+    set_default_write_config(config);
+    let dense = adata.obsm().unwrap().get("dense").unwrap().unwrap();
+    let reversed: Array2<f64> = (dense.slice_axis_as(0, SelectInfoElem::from(vec![1, 0])))
         .unwrap()
-        .unwrap()
-        .try_convert()
-        .expect("data type casting failed");
+        .unwrap();
+    assert_eq!(reversed, ndarray::array![[3.0, 4.0], [1.0, 2.0]]);
 }
 
 #[allow(clippy::missing_panics_doc)]

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use itertools::Itertools;
 use ndarray::Ix1;
 use num::ToPrimitive;
@@ -15,8 +15,8 @@ use crate::{
         AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, get_default_write_config,
     },
     data::{
-        DynArray, Element, MetaData, SelectInfo, SelectInfoBounds, SelectInfoElem,
-        SelectInfoElemBounds, Shape, Stackable,
+        Element, MetaData, SelectInfo, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds,
+        Shape, Stackable,
     },
 };
 
@@ -40,32 +40,15 @@ pub(super) fn read_indices_slice<
     dataset: &D,
     selection: &[S],
 ) -> anyhow::Result<Vec<T>> {
-    if dataset.dtype()? == T::DTYPE {
-        return Ok(dataset
-            .read_array_slice::<T, _, Ix1>(selection)?
-            .into_raw_vec_and_offset()
-            .0);
-    }
-    macro_rules! fun {
-        (F32, $arr:expr) => {
-            bail!("Unsupported index type")
-        };
-        (F64, $arr:expr) => {
-            bail!("Unsupported index type")
-        };
-        (Bool, $arr:expr) => {
-            bail!("Unsupported index type")
-        };
-        (String, $arr:expr) => {
-            bail!("Unsupported index type")
-        };
-        ($variant:ident, $arr:expr) => {
-            $arr.into_iter()
-                .map(|x| T::from_i128(x.into()).context("index out of range"))
-                .collect()
-        };
-    }
-    crate::macros::dyn_map!(dataset.read_dyn_array_slice(selection)?, DynArray, fun)
+    let dtype = dataset.dtype()?;
+    ensure!(
+        dtype.is_integer(),
+        "Unsupported index type {dtype}, expected integers"
+    );
+    Ok(dataset
+        .read_array_slice_cast::<T, Ix1, _>(selection)?
+        .into_raw_vec_and_offset()
+        .0)
 }
 
 fn try_new_checked_parallel<N, T: SpIndex>(
@@ -666,7 +649,7 @@ impl<N: BackendData, T: BackendData + SpIndex + num::FromPrimitive> Readable for
         let (data, (indptr, indices)) = rayon::join(
             || {
                 data_ds
-                    .read_array::<N, Ix1>()
+                    .read_array_cast::<N, Ix1>()
                     .map(|x| x.into_raw_vec_and_offset().0)
             },
             || {
@@ -770,7 +753,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
                     let (data, indices) = rayon::join(
                         || {
                             data_ds
-                                .read_array_slice::<N, _, Ix1>(&nnz_slice)
+                                .read_array_slice_cast::<N, Ix1, _>(&nnz_slice)
                                 .map(|x| x.into_raw_vec_and_offset().0)
                         },
                         || read_indices_slice::<B, _, T, _>(&indices_ds, &nnz_slice),

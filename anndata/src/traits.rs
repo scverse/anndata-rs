@@ -1578,6 +1578,66 @@ pub trait ArrayElemOp {
     where
         D: TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>;
+
+    /// Like [`read`](Self::read), but converts the values and the sparse index type,
+    /// e.g. to read an `i32`-indexed integer matrix as `CsMatI<f64, u64, u64>`.
+    ///
+    /// Stored elements are converted while reading, one storage block (Zarr shard, HDF5 chunk) at a time,
+    /// so the unconverted data is never all in memory.
+    /// The default implementation reads the data first and converts it afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data or it cannot be converted to `D`.
+    fn read_as<D>(&self) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.read::<ArrayData>()?
+            .map(ArrayConvert::try_convert)
+            .transpose()
+    }
+
+    /// Like [`slice_axis`](Self::slice_axis), but converts like [`read_as`](Self::read_as).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the slice, `slice` is invalid for the array, or the data cannot be converted to `D`.
+    fn slice_axis_as<D, S>(&self, axis: usize, slice: S) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        self.slice_axis::<ArrayData, _>(axis, slice)?
+            .map(ArrayConvert::try_convert)
+            .transpose()
+    }
+
+    /// Like [`chunks`](Self::chunks), but converts like [`read_as`](Self::read_as).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to read the data. Conversion errors are returned per chunk.
+    fn chunks_as<D>(
+        &self,
+        chunk_size: usize,
+    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<Self, D>>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        Ok(self.chunks::<ArrayData>(chunk_size)?.map(|chunks| {
+            chunks.map(|chunk| {
+                let (data, start, end) = chunk?;
+                Ok((data.try_convert()?, start, end))
+            })
+        }))
+    }
 }
 
 impl<B: Backend> ArrayElemOp for ArrayElem<B> {
@@ -1663,6 +1723,46 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
         }
         self.chunked(chunk_size).map(Some)
     }
+
+    fn read_as<D>(&self) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.lock()
+            .as_mut()
+            .map(|elem| elem.select_as(&[] as &[SelectInfoElem]))
+            .transpose()
+    }
+
+    fn slice_axis_as<D, S>(&self, axis: usize, slice: S) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        self.lock()
+            .as_mut()
+            .map(|elem| elem.select_axis_as(axis, slice))
+            .transpose()
+    }
+
+    fn chunks_as<D>(
+        &self,
+        chunk_size: usize,
+    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<B, D>>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        if self.is_none() {
+            return Ok(None);
+        }
+        self.chunked_as(chunk_size).map(Some)
+    }
 }
 
 impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
@@ -1714,6 +1814,37 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.chunked(chunk_size).map(Some)
+    }
+
+    fn read_as<D>(&self) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.select_as(&[] as &[SelectInfoElem]).map(Some)
+    }
+
+    fn slice_axis_as<D, S>(&self, axis: usize, slice: S) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        self.select_axis_as(axis, slice).map(Some)
+    }
+
+    fn chunks_as<D>(
+        &self,
+        chunk_size: usize,
+    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<B, D>>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.chunked_as(chunk_size).map(Some)
     }
 }
 
@@ -1784,5 +1915,37 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.as_ref().map_or(Ok(None), |x| x.chunks(chunk_size))
+    }
+
+    fn read_as<D>(&self) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.as_ref().map_or(Ok(None), ArrayElemOp::read_as)
+    }
+
+    fn slice_axis_as<D, S>(&self, axis: usize, slice: S) -> Result<Option<D>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        self.as_ref()
+            .map_or(Ok(None), |x| x.slice_axis_as(axis, slice))
+    }
+
+    fn chunks_as<D>(
+        &self,
+        chunk_size: usize,
+    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<T, D>>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.as_ref().map_or(Ok(None), |x| x.chunks_as(chunk_size))
     }
 }

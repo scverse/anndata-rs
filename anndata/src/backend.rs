@@ -1,5 +1,7 @@
 mod datatype;
-use crate::data::{ArrayConvert, DynArray, SelectInfo, SelectInfoElem, Shape};
+use crate::data::{
+    DynArray, SelectInfo, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds, Shape,
+};
 pub use datatype::{BackendData, DataType, ScalarType};
 
 use anyhow::{Result, bail};
@@ -315,16 +317,63 @@ pub trait DatasetOp<B: Backend + ?Sized> {
 
     /// Read the part of the dataset given by `selection`, converting to `T`.
     ///
+    /// Converts one storage block (a Zarr shard, an HDF5 chunk) of the first axis at a time,
+    /// so the unconverted data is never all in memory.
+    /// Selections other than a contiguous range are read in groups of as many selected rows.
+    ///
     /// # Errors
     ///
     /// Returns an error if the selection is invalid, the backend fails to read, or the data cannot be converted to `T`.
     fn read_array_slice_cast<T, D, S>(&self, selection: &[S]) -> Result<Array<T, D>>
     where
-        DynArray: ArrayConvert<Array<T, D>>,
+        T: BackendData,
         D: Dimension,
         S: AsRef<SelectInfoElem>,
     {
-        self.read_dyn_array_slice(selection)?.try_convert()
+        if self.dtype()? == T::DTYPE {
+            return self.read_array_slice(selection);
+        }
+        let shape = self.shape();
+        let bounds = SelectInfoBounds::new(&selection, &shape)?;
+        let Some(first) = bounds.iter().next() else {
+            // 0-dimensional: a single value
+            let arr = T::cast_dyn_arr(self.read_dyn_array_slice(selection)?)?;
+            return Ok(arr.into_dimensionality()?);
+        };
+        let out_shape = bounds.out_shape();
+        let block = self
+            .write_block_shape()
+            .map_or_else(
+                // unchunked: any rows read efficiently, so take about a million elements at a time
+                || (1 << 20) / out_shape.as_ref()[1..].iter().product::<usize>().max(1),
+                |b| b[0],
+            )
+            .max(1);
+        let pieces: Vec<SelectInfoElem> = match first {
+            SelectInfoElemBounds::Slice(s) if s.step == 1 => {
+                // aligned to the storage blocks, so each is read once
+                let mut pieces = Vec::new();
+                let mut start = s.start;
+                while start < s.end {
+                    let end = ((start / block + 1) * block).min(s.end);
+                    pieces.push((start..end).into());
+                    start = end;
+                }
+                pieces
+            }
+            _ => (first.to_vec().chunks(block))
+                .map(|c| c.to_vec().into())
+                .collect(),
+        };
+        let rest = selection.get(1..).unwrap_or_default();
+        let mut data = Vec::with_capacity(bounds.out_size());
+        for piece in pieces {
+            let sel: Vec<SelectInfoElem> = std::iter::once(piece)
+                .chain(rest.iter().map(|s| s.as_ref().clone()))
+                .collect();
+            data.extend(T::cast_dyn_arr(self.read_dyn_array_slice(&sel)?)?);
+        }
+        Ok(Array::from_shape_vec(out_shape.as_ref(), data)?.into_dimensionality()?)
     }
 
     /// Read the whole dataset.
@@ -355,10 +404,10 @@ pub trait DatasetOp<B: Backend + ?Sized> {
     /// Returns an error if the backend fails to read the dataset or the data cannot be converted to `T`.
     fn read_array_cast<T, D>(&self) -> Result<Array<T, D>>
     where
-        DynArray: ArrayConvert<Array<T, D>>,
+        T: BackendData,
         D: Dimension,
     {
-        self.read_dyn_array()?.try_convert()
+        self.read_array_slice_cast(SelectInfo::full_slice(self.shape().ndim()).as_ref())
     }
 
     /// Read the dataset as a scalar.

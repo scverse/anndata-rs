@@ -1,4 +1,4 @@
-use crate::data::{DynArray, DynCowArray, DynScalar};
+use crate::data::{ArrayConvert, DynArray, DynCowArray, DynScalar};
 
 use anyhow::{Result, bail};
 use core::fmt::{Debug, Display, Formatter};
@@ -172,6 +172,13 @@ pub trait BackendData:
     ///
     /// Returns an error if `x` is not an array of this type.
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
+
+    /// Convert from opaque array representation, casting other types like [`ArrayConvert`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `x` cannot be converted to this type.
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
 }
 
 impl BackendData for i8 {
@@ -199,6 +206,10 @@ impl BackendData for i8 {
         } else {
             bail!("Expecting i8 array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }
 
@@ -228,6 +239,10 @@ impl BackendData for i16 {
             bail!("Expecting i16 array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for i32 {
@@ -255,6 +270,10 @@ impl BackendData for i32 {
         } else {
             bail!("Expecting i32 array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }
 
@@ -284,6 +303,10 @@ impl BackendData for i64 {
             bail!("Expecting i64 array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for u8 {
@@ -311,6 +334,10 @@ impl BackendData for u8 {
         } else {
             bail!("Expecting u8 array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }
 
@@ -340,6 +367,10 @@ impl BackendData for u16 {
             bail!("Expecting u16 array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for u32 {
@@ -367,6 +398,10 @@ impl BackendData for u32 {
         } else {
             bail!("Expecting u32 array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }
 
@@ -396,6 +431,10 @@ impl BackendData for u64 {
             bail!("Expecting u64 array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for f32 {
@@ -423,6 +462,10 @@ impl BackendData for f32 {
         } else {
             bail!("Expecting f32 array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }
 
@@ -452,6 +495,10 @@ impl BackendData for f64 {
             bail!("Expecting f64 array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for String {
@@ -480,6 +527,10 @@ impl BackendData for String {
             bail!("Expecting string array")
         }
     }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
+    }
 }
 
 impl BackendData for bool {
@@ -507,5 +558,9 @@ impl BackendData for bool {
         } else {
             bail!("Expecting bool array")
         }
+    }
+
+    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
+        x.try_convert()
     }
 }

@@ -546,6 +546,37 @@ impl<B: Backend> InnerArrayElem<B> {
         self.select(slice.as_slice())
     }
 
+    /// Like [`select`](Self::select), but converts to `D` while reading from the backend.
+    /// Doesn't fill the cache, as it holds the stored types.
+    pub fn select_as<D, S>(&mut self, selection: &[S]) -> Result<D>
+    where
+        D: ReadableArray,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        let ndim = self.shape().ndim();
+        let full = selection.iter().take(ndim).all(|x| x.as_ref().is_full());
+        match (self.element.as_ref(), full) {
+            (Some(data), true) => data.clone().try_convert(),
+            (Some(data), false) => data.try_select(selection)?.try_convert(),
+            (None, true) => D::read(&self.container),
+            (None, false) => D::read_select(&self.container, selection),
+        }
+    }
+
+    pub fn select_axis_as<D, S>(&mut self, axis: usize, selection: S) -> Result<D>
+    where
+        D: ReadableArray,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+    {
+        let full = SelectInfoElem::full();
+        let slice = selection
+            .as_ref()
+            .set_axis(axis, self.shape().ndim(), &full);
+        self.select_as(slice.as_slice())
+    }
+
     pub(crate) fn subset<S>(&mut self, selection: &[S]) -> Result<()>
     where
         S: AsRef<SelectInfoElem>,
@@ -616,8 +647,24 @@ impl<B: Backend> ArrayElem<B> {
     pub fn chunked<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         ChunkedArrayElem::new(self.clone(), chunk_size)
+    }
+
+    /// Like [`chunked`](Self::chunked), but converts each chunk to `D` while reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slot is empty.
+    pub fn chunked_as<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
+    where
+        D: ReadableArray,
+        ArrayData: ArrayConvert<D>,
+    {
+        ChunkedArrayElem::with_reader(self.clone(), chunk_size, |x, range| {
+            x.select_axis_as(0, SelectInfoElem::from(range))
+        })
     }
 }
 
@@ -887,6 +934,45 @@ impl<B: Backend> InnerStackedArrayElem<B> {
         S: AsRef<SelectInfoElem>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
+        self.select_with(selection, |el, select| el.select(select))
+    }
+
+    /// Like [`select`](Self::select), but converts each element to `D` while reading it.
+    pub fn select_as<D, S>(&self, selection: &[S]) -> Result<D>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        self.select_with(selection, |el, select| {
+            Ok(el.select_as::<D, _>(select)?.into())
+        })
+    }
+
+    pub fn select_axis_as<D, S>(&self, axis: usize, selection: S) -> Result<D>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        ArrayData: ArrayConvert<D>,
+        S: AsRef<SelectInfoElem>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        let full = SelectInfoElem::full();
+        let slice = selection.as_ref().set_axis(axis, self.shape.ndim(), &full);
+        self.select_as(slice.as_slice())
+    }
+
+    /// Select from every element with `read`, then stack the results in the selected order.
+    fn select_with<D, S>(
+        &self,
+        selection: &[S],
+        read: impl Fn(&mut InnerArrayElem<B>, &[&SelectInfoElem]) -> Result<ArrayData>,
+    ) -> Result<D>
+    where
+        D: TryFrom<ArrayData>,
+        S: AsRef<SelectInfoElem>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
         let (indices, mapping, rest) = self.split_selection(selection)?;
         let empty = SelectInfoElem::empty();
         // Select from every element, even with an empty selection, so the result keeps its type.
@@ -898,7 +984,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
                 let select: SmallVec<[_; 3]> = std::iter::once(indices.get(&i).unwrap_or(&empty))
                     .chain(rest.iter().map(AsRef::as_ref))
                     .collect();
-                el.inner()?.select(select.as_slice())
+                read(&mut *el.inner()?, select.as_slice())
             })
             .process_results(|x| Stackable::vstack(x))??;
         Self::restore_order(array, mapping)
@@ -1023,8 +1109,22 @@ impl<B: Backend> StackedArrayElem<B> {
     pub fn chunked<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
     where
         D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
-        StackedChunkedArrayElem::new(self.elems.iter().cloned(), chunk_size)
+        StackedChunkedArrayElem::new(self.elems.iter().map(|x| x.chunked(chunk_size)))
+    }
+
+    /// Like [`chunked`](Self::chunked), but converts each chunk to `D` while reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an element is empty.
+    pub fn chunked_as<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
+    where
+        D: ReadableArray,
+        ArrayData: ArrayConvert<D>,
+    {
+        StackedChunkedArrayElem::new(self.elems.iter().map(|x| x.chunked_as(chunk_size)))
     }
 }
 
@@ -1036,7 +1136,8 @@ pub struct ChunkedArrayElem<B: Backend, D> {
     chunk_size: usize,
     num_items: usize,
     current_position: usize,
-    phantom: std::marker::PhantomData<D>,
+    /// Reads the rows in the range from the element.
+    read: fn(&mut InnerArrayElem<B>, std::ops::Range<usize>) -> Result<D>,
 }
 
 impl<B: Backend, D> ChunkedArrayElem<B, D> {
@@ -1045,24 +1146,35 @@ impl<B: Backend, D> ChunkedArrayElem<B, D> {
     /// # Errors
     ///
     /// Returns an error if the slot is empty.
-    pub fn new(elem: ArrayElem<B>, chunk_size: usize) -> Result<Self> {
+    pub fn new(elem: ArrayElem<B>, chunk_size: usize) -> Result<Self>
+    where
+        D: TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+    {
+        Self::with_reader(elem, chunk_size, |x, range| {
+            x.select_axis(0, SelectInfoElem::from(range))?
+                .try_into()
+                .map_err(Into::into)
+        })
+    }
+
+    fn with_reader(
+        elem: ArrayElem<B>,
+        chunk_size: usize,
+        read: fn(&mut InnerArrayElem<B>, std::ops::Range<usize>) -> Result<D>,
+    ) -> Result<Self> {
         let num_items = elem.inner()?.shape()[0];
         Ok(Self {
             elem,
             chunk_size,
             num_items,
             current_position: 0,
-            phantom: std::marker::PhantomData,
+            read,
         })
     }
 }
 
-impl<B, D> Iterator for ChunkedArrayElem<B, D>
-where
-    B: Backend,
-    D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-{
+impl<B: Backend, D> Iterator for ChunkedArrayElem<B, D> {
     type Item = Result<(D, usize, usize)>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -1079,18 +1191,12 @@ where
         let data = self
             .elem
             .inner()
-            .and_then(|mut x| x.select_axis(0, SelectInfoElem::from(i..j)))
-            .and_then(|x| x.try_into().map_err(Into::into));
+            .and_then(|mut x| (self.read)(&mut x, i..j));
         Some(data.map(|x| (x, i, j)))
     }
 }
 
-impl<B, D> ExactSizeIterator for ChunkedArrayElem<B, D>
-where
-    B: Backend,
-    D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-{
+impl<B: Backend, D> ExactSizeIterator for ChunkedArrayElem<B, D> {
     fn len(&self) -> usize {
         let (n, remain) = div_rem(self.num_items, self.chunk_size);
         if remain == 0 { n } else { n + 1 }
@@ -1104,26 +1210,18 @@ pub struct StackedChunkedArrayElem<B: Backend, D> {
 }
 
 impl<B: Backend, D> StackedChunkedArrayElem<B, D> {
-    pub(crate) fn new<I: Iterator<Item = ArrayElem<B>>>(
-        elems: I,
-        chunk_size: usize,
+    pub(crate) fn new(
+        arrays: impl Iterator<Item = Result<ChunkedArrayElem<B, D>>>,
     ) -> Result<Self> {
         Ok(Self {
-            arrays: elems
-                .map(|x| ChunkedArrayElem::new(x, chunk_size))
-                .collect::<Result<_>>()?,
+            arrays: arrays.collect::<Result<_>>()?,
             current_position: 0,
             current_array: 0,
         })
     }
 }
 
-impl<B, D> Iterator for StackedChunkedArrayElem<B, D>
-where
-    B: Backend,
-    D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-{
+impl<B: Backend, D> Iterator for StackedChunkedArrayElem<B, D> {
     type Item = Result<(D, usize, usize)>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -1144,12 +1242,7 @@ where
     }
 }
 
-impl<B, D> ExactSizeIterator for StackedChunkedArrayElem<B, D>
-where
-    B: Backend,
-    D: TryFrom<ArrayData>,
-    <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-{
+impl<B: Backend, D> ExactSizeIterator for StackedChunkedArrayElem<B, D> {
     fn len(&self) -> usize {
         self.arrays.iter().map(ExactSizeIterator::len).sum()
     }
