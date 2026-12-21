@@ -281,38 +281,45 @@ where
 
 /// Build a CSR matrix, falling back to a non-canonical one if column indices are duplicated.
 ///
+/// Takes the output of [`to_csr_data`] directly.
+/// `u64` and `usize` indices are reused without copying.
+///
 /// # Errors
 ///
 /// Returns an error if the CSR structure is invalid.
-pub fn from_csr_data<T>(
+pub fn from_csr_data<Ix, T>(
     nrows: usize,
     ncols: usize,
-    indptr: Vec<usize>,
-    indices: Vec<usize>,
+    indptr: Vec<u64>,
+    indices: Vec<Ix>,
     data: Vec<T>,
 ) -> anyhow::Result<ArrayData>
 where
+    Ix: SpIndex + 'static,
     CsMatI<T, u64, u64>: Into<ArrayData>,
     CsrNonCanonical<T>: Into<ArrayData>,
 {
+    let indices = indices_to_u64(indices);
     match check_format(nrows, ncols, &indptr, &indices) {
-        Ok(()) => {
-            let indptr_u64 = super::sparse::vec_usize_to_u64(indptr);
-            let indices_u64 = super::sparse::vec_usize_to_u64(indices);
-            let csr = CsMatI::new((nrows, ncols), indptr_u64, indices_u64, data);
-            Ok(csr.into())
+        Ok(()) => Ok(CsMatI::new((nrows, ncols), indptr, indices, data).into()),
+        Err(FormatError::DuplicateEntry) => {
+            Ok(CsrNonCanonical::from_csr_data(nrows, ncols, indptr, indices, data)?.into())
         }
-        Err(e) => match e {
-            FormatError::DuplicateEntry => {
-                let indptr_u64 = super::sparse::vec_usize_to_u64(indptr);
-                let indices_u64 = super::sparse::vec_usize_to_u64(indices);
-                let csr =
-                    CsrNonCanonical::from_csr_data(nrows, ncols, indptr_u64, indices_u64, data)?;
-                Ok(csr.into())
-            }
-            _ => Err(anyhow!("cannot read csr matrix: {e:?}")),
-        },
+        Err(e) => Err(anyhow!("cannot read csr matrix: {e:?}")),
     }
+}
+
+fn indices_to_u64<Ix: SpIndex + 'static>(indices: Vec<Ix>) -> Vec<u64> {
+    // `Option` so a matching downcast can move the `Vec` out instead of copying it.
+    let mut indices = Some(indices);
+    let any: &mut dyn std::any::Any = &mut indices;
+    if let Some(v) = any.downcast_mut::<Option<Vec<u64>>>() {
+        return v.take().unwrap_or_default();
+    }
+    if let Some(v) = any.downcast_mut::<Option<Vec<usize>>>() {
+        return super::sparse::vec_usize_to_u64(v.take().unwrap_or_default());
+    }
+    super::sparse::vec_usize_to_u64(indices.into_iter().flatten().map(SpIndex::index).collect())
 }
 
 pub(crate) fn check_format<Ix, Iptr>(
@@ -494,10 +501,13 @@ mod tests {
 
     #[test]
     fn test_from_csr_data_valid_sprs() {
-        let indptr = vec![0, 2, 3, 4];
-        let indices = vec![0, 1, 2, 0];
-        let data = vec![1.0, 2.0, 3.0, 4.0];
-        let result = from_csr_data(3, 3, indptr, indices, data).unwrap();
+        let rows = vec![
+            vec![(0usize, 1.0), (1, 2.0)],
+            vec![(2, 3.0)],
+            vec![(0, 4.0)],
+        ];
+        let (r, c, indptr, indices, data) = to_csr_data(rows, 3);
+        let result = from_csr_data(r, c, indptr, indices, data).unwrap();
         assert!(matches!(result, ArrayData::CsrMatrix(_)));
     }
 
@@ -505,7 +515,7 @@ mod tests {
     fn test_from_csr_data_duplicate_entries() {
         let indptr = vec![0, 3, 4, 5];
         // duplicates in row 0 at column 1
-        let indices = vec![0, 1, 1, 2, 0];
+        let indices = vec![0u32, 1, 1, 2, 0];
         let data = vec![1.0, 2.0, 2.5, 3.0, 4.0];
         let result = from_csr_data(3, 3, indptr, indices, data).unwrap();
         assert!(matches!(result, ArrayData::CsrNonCanonical(_)));
