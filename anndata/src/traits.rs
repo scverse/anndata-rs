@@ -1636,25 +1636,16 @@ pub trait ArrayElemOp {
 
     /// Like [`chunks`](Self::chunks), but converts like [`read_cast`](Self::read_cast).
     ///
+    /// Returns the same iterator type as `chunks`, so it doesn't borrow `self`.
+    ///
     /// # Errors
     ///
     /// Returns an error if the backend fails to read the data. Conversion errors are returned per chunk.
-    fn chunks_cast<D>(
-        &self,
-        chunk_size: usize,
-    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<Self, D>>>
+    fn chunks_cast<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-        ArrayData: ArrayConvert<D>,
-    {
-        Ok(self.chunks::<ArrayData>(chunk_size)?.map(|chunks| {
-            chunks.map(|chunk| {
-                let (data, start, end) = chunk?;
-                Ok((data.try_convert()?, start, end))
-            })
-        }))
-    }
+        ArrayData: ArrayConvert<D>;
 }
 
 impl<B: Backend> ArrayElemOp for ArrayElem<B> {
@@ -1754,10 +1745,7 @@ impl<B: Backend> ArrayElemOp for ArrayElem<B> {
             .transpose()
     }
 
-    fn chunks_cast<D>(
-        &self,
-        chunk_size: usize,
-    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<B, D>>>
+    fn chunks_cast<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1831,10 +1819,7 @@ impl<B: Backend> ArrayElemOp for StackedArrayElem<B> {
         self.select_cast(slice.as_ref()).map(Some)
     }
 
-    fn chunks_cast<D>(
-        &self,
-        chunk_size: usize,
-    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<B, D>>>
+    fn chunks_cast<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
@@ -1923,10 +1908,7 @@ impl<T: ArrayElemOp> ArrayElemOp for Option<T> {
         self.as_ref().map_or(Ok(None), |x| x.slice_cast(slice))
     }
 
-    fn chunks_cast<D>(
-        &self,
-        chunk_size: usize,
-    ) -> Result<Option<impl ExactSizeIterator<Item = Result<(D, usize, usize)>> + use<T, D>>>
+    fn chunks_cast<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
     where
         D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
