@@ -166,19 +166,12 @@ pub trait BackendData:
     /// Returns an error if `x` is not of this type.
     fn from_dyn(x: DynScalar) -> Result<Self>;
 
-    /// Convert from opaque array representation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `x` is not an array of this type.
-    fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
-
     /// Convert from opaque array representation, casting other types like [`ArrayConvert`] does.
     ///
     /// # Errors
     ///
     /// Returns an error if `x` cannot be converted to this type.
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
+    fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>>;
 }
 
 impl BackendData for i8 {
@@ -201,14 +194,6 @@ impl BackendData for i8 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::I8(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting i8 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -233,14 +218,6 @@ impl BackendData for i16 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::I16(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting i16 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -265,14 +242,6 @@ impl BackendData for i32 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::I32(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting i32 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -297,14 +266,6 @@ impl BackendData for i64 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::I64(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting i64 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -329,14 +290,6 @@ impl BackendData for u8 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::U8(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting u8 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -361,14 +314,6 @@ impl BackendData for u16 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::U16(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting u16 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -393,14 +338,6 @@ impl BackendData for u32 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::U32(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting u32 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -425,14 +362,6 @@ impl BackendData for u64 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::U64(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting u64 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -457,14 +386,6 @@ impl BackendData for f32 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::F32(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting f32 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -489,14 +410,6 @@ impl BackendData for f64 {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::F64(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting f64 array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -521,14 +434,6 @@ impl BackendData for String {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::String(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting string array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }
@@ -553,14 +458,6 @@ impl BackendData for bool {
     }
 
     fn from_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
-        if let DynArray::Bool(x) = x {
-            Ok(x)
-        } else {
-            bail!("Expecting bool array")
-        }
-    }
-
-    fn cast_dyn_arr(x: DynArray) -> Result<ArrayD<Self>> {
         x.try_convert()
     }
 }

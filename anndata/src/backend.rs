@@ -56,6 +56,26 @@ impl WriteConfig {
     }
 }
 
+/// Rows of the first axis to convert at once when casting while reading or writing:
+/// one storage block, or about a million elements if unchunked (any rows are then efficient).
+pub(crate) fn cast_block_rows(block_shape: Option<Shape>, row_size: usize) -> usize {
+    block_shape
+        .map_or((1 << 20) / row_size.max(1), |b| b[0])
+        .max(1)
+}
+
+/// Split `range` into pieces aligned to blocks of `block` rows, so each block is accessed once.
+pub(crate) fn block_ranges(
+    range: std::ops::Range<usize>,
+    block: usize,
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let std::ops::Range { start, end } = range;
+    (start / block * block..end)
+        .step_by(block)
+        .map(move |s| s.max(start)..(s + block).min(end))
+        .filter(|r| !r.is_empty())
+}
+
 thread_local! {
     static DEFAULT_WRITE_CONFIG: RefCell<WriteConfig> = RefCell::new(WriteConfig::default());
 }
@@ -337,30 +357,18 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         let bounds = SelectInfoBounds::new(&selection, &shape)?;
         let Some(first) = bounds.iter().next() else {
             // 0-dimensional: a single value
-            let arr = T::cast_dyn_arr(self.read_dyn_array_slice(selection)?)?;
+            let arr = T::from_dyn_arr(self.read_dyn_array_slice(selection)?)?;
             return Ok(arr.into_dimensionality()?);
         };
         let out_shape = bounds.out_shape();
-        let block = self
-            .write_block_shape()
-            .map_or_else(
-                // unchunked: any rows read efficiently, so take about a million elements at a time
-                || (1 << 20) / out_shape.as_ref()[1..].iter().product::<usize>().max(1),
-                |b| b[0],
-            )
-            .max(1);
+        let block = cast_block_rows(
+            self.write_block_shape(),
+            out_shape.as_ref()[1..].iter().product(),
+        );
         let pieces: Vec<SelectInfoElem> = match first {
-            SelectInfoElemBounds::Slice(s) if s.step == 1 => {
-                // aligned to the storage blocks, so each is read once
-                let mut pieces = Vec::new();
-                let mut start = s.start;
-                while start < s.end {
-                    let end = ((start / block + 1) * block).min(s.end);
-                    pieces.push((start..end).into());
-                    start = end;
-                }
-                pieces
-            }
+            SelectInfoElemBounds::Slice(s) if s.step == 1 => block_ranges(s.start..s.end, block)
+                .map(Into::into)
+                .collect(),
             _ => (first.to_vec().chunks(block))
                 .map(|c| c.to_vec().into())
                 .collect(),
@@ -371,7 +379,7 @@ pub trait DatasetOp<B: Backend + ?Sized> {
             let sel: Vec<SelectInfoElem> = std::iter::once(piece)
                 .chain(rest.iter().map(|s| s.as_ref().clone()))
                 .collect();
-            data.extend(T::cast_dyn_arr(self.read_dyn_array_slice(&sel)?)?);
+            data.extend(T::from_dyn_arr(self.read_dyn_array_slice(&sel)?)?);
         }
         Ok(Array::from_shape_vec(out_shape.as_ref(), data)?.into_dimensionality()?)
     }
@@ -599,4 +607,17 @@ pub fn read_containers<B: Backend, T: Send>(
             Ok((k, v))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_ranges;
+
+    #[test]
+    fn test_block_ranges() {
+        let r = |range, block| block_ranges(range, block).collect::<Vec<_>>();
+        assert_eq!(r(5..14, 4), [5..8, 8..12, 12..14]);
+        assert_eq!(r(0..8, 4), [0..4, 4..8]);
+        assert_eq!(r(5..5, 4), [] as [std::ops::Range<usize>; 0]);
+    }
 }

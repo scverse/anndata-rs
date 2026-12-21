@@ -12,7 +12,8 @@ use crate::data::utils::to_usize;
 use crate::{
     HasShape, Readable, ReadableArray, Selectable, Writable, WritableArray,
     backend::{
-        AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, get_default_write_config,
+        AttributeOp, Backend, BackendData, DataType, DatasetOp, GroupOp, block_ranges,
+        cast_block_rows, get_default_write_config,
     },
     data::{
         Element, MetaData, SelectInfo, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds,
@@ -609,18 +610,16 @@ fn write_as<B: Backend, I: BackendData + SpIndex, J: BackendData + num::FromPrim
     // Convert one storage block (a Zarr shard) at a time, so only a block is ever copied.
     let config = config.for_shape(&[data.len()]);
     let dataset = group.new_empty_dataset::<J>(name, &data.len().into(), config)?;
-    let block = dataset
-        .write_block_shape()
-        .map_or(data.len(), |b| b[0])
-        .max(1);
-    for (i, chunk) in data.chunks(block).enumerate() {
-        let start = i * block;
-        let chunk: Vec<J> = chunk
+    let block = cast_block_rows(dataset.write_block_shape(), 1);
+    for range in block_ranges(0..data.len(), block) {
+        let chunk: Vec<J> = data[range.clone()]
             .iter()
             .map(|x| J::from_usize(x.index()).context("index does not fit into the narrowed dtype"))
             .try_collect()?;
-        let selection = [SelectInfoElem::from(start..start + chunk.len())];
-        dataset.write_array_slice(ndarray::Array1::from(chunk).into(), &selection)?;
+        dataset.write_array_slice(
+            ndarray::Array1::from(chunk).into(),
+            &[SelectInfoElem::from(range)],
+        )?;
     }
     Ok(())
 }

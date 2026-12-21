@@ -100,7 +100,7 @@ where
     let _: Array2<f64> = adata
         .x()
         .unwrap()
-        .read_as()
+        .read_cast()
         .expect("data type casting failed")
         .unwrap();
 
@@ -118,10 +118,10 @@ where
     let expected = Csr::new((2, 3), vec![0, 2, 3], vec![0, 2, 1], vec![1.0, 2.0, 3.0]);
     let row1 = Csr::new((1, 3), vec![0, 1], vec![1], vec![3.0]);
     let x = adata.x().unwrap();
-    assert_eq!(x.read_as::<Csr>().unwrap().unwrap(), expected);
-    let sliced = x.slice_axis_as::<Csr, _>(0, SelectInfoElem::from(1..2));
+    assert_eq!(x.read_cast::<Csr>().unwrap().unwrap(), expected);
+    let sliced = x.slice_axis_cast::<Csr, _>(0, SelectInfoElem::from(1..2));
     assert_eq!(sliced.unwrap().unwrap(), row1);
-    let chunks: Vec<_> = (x.chunks_as::<Csr>(1).unwrap().unwrap())
+    let chunks: Vec<_> = (x.chunks_cast::<Csr>(1).unwrap().unwrap())
         .map(|c| c.unwrap().0)
         .collect();
     assert_eq!(chunks.len(), 2);
@@ -137,7 +137,7 @@ where
     adata.obsm().unwrap().add("dense", dense).unwrap();
     set_default_write_config(config);
     let dense = adata.obsm().unwrap().get("dense").unwrap().unwrap();
-    let reversed: Array2<f64> = (dense.slice_axis_as(0, SelectInfoElem::from(vec![1, 0])))
+    let reversed: Array2<f64> = (dense.slice_axis_cast(0, SelectInfoElem::from(vec![1, 0])))
         .unwrap()
         .unwrap();
     assert_eq!(reversed, ndarray::array![[3.0, 4.0], [1.0, 2.0]]);

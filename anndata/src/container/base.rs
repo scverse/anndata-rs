@@ -548,7 +548,7 @@ impl<B: Backend> InnerArrayElem<B> {
 
     /// Like [`select`](Self::select), but converts to `D` while reading from the backend.
     /// Doesn't fill the cache, as it holds the stored types.
-    pub fn select_as<D, S>(&mut self, selection: &[S]) -> Result<D>
+    pub fn select_cast<D, S>(&mut self, selection: &[S]) -> Result<D>
     where
         D: ReadableArray,
         ArrayData: ArrayConvert<D>,
@@ -562,19 +562,6 @@ impl<B: Backend> InnerArrayElem<B> {
             (None, true) => D::read(&self.container),
             (None, false) => D::read_select(&self.container, selection),
         }
-    }
-
-    pub fn select_axis_as<D, S>(&mut self, axis: usize, selection: S) -> Result<D>
-    where
-        D: ReadableArray,
-        ArrayData: ArrayConvert<D>,
-        S: AsRef<SelectInfoElem>,
-    {
-        let full = SelectInfoElem::full();
-        let slice = selection
-            .as_ref()
-            .set_axis(axis, self.shape().ndim(), &full);
-        self.select_as(slice.as_slice())
     }
 
     pub(crate) fn subset<S>(&mut self, selection: &[S]) -> Result<()>
@@ -657,13 +644,13 @@ impl<B: Backend> ArrayElem<B> {
     /// # Errors
     ///
     /// Returns an error if the slot is empty.
-    pub fn chunked_as<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
+    pub fn chunked_cast<D>(&self, chunk_size: usize) -> Result<ChunkedArrayElem<B, D>>
     where
         D: ReadableArray,
         ArrayData: ArrayConvert<D>,
     {
         ChunkedArrayElem::with_reader(self.clone(), chunk_size, |x, range| {
-            x.select_axis_as(0, SelectInfoElem::from(range))
+            x.select_cast(&[SelectInfoElem::from(range)])
         })
     }
 }
@@ -938,7 +925,7 @@ impl<B: Backend> InnerStackedArrayElem<B> {
     }
 
     /// Like [`select`](Self::select), but converts each element to `D` while reading it.
-    pub fn select_as<D, S>(&self, selection: &[S]) -> Result<D>
+    pub fn select_cast<D, S>(&self, selection: &[S]) -> Result<D>
     where
         D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
         ArrayData: ArrayConvert<D>,
@@ -946,20 +933,8 @@ impl<B: Backend> InnerStackedArrayElem<B> {
         <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
     {
         self.select_with(selection, |el, select| {
-            Ok(el.select_as::<D, _>(select)?.into())
+            Ok(el.select_cast::<D, _>(select)?.into())
         })
-    }
-
-    pub fn select_axis_as<D, S>(&self, axis: usize, selection: S) -> Result<D>
-    where
-        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
-        ArrayData: ArrayConvert<D>,
-        S: AsRef<SelectInfoElem>,
-        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
-    {
-        let full = SelectInfoElem::full();
-        let slice = selection.as_ref().set_axis(axis, self.shape.ndim(), &full);
-        self.select_as(slice.as_slice())
     }
 
     /// Select from every element with `read`, then stack the results in the selected order.
@@ -1119,12 +1094,12 @@ impl<B: Backend> StackedArrayElem<B> {
     /// # Errors
     ///
     /// Returns an error if an element is empty.
-    pub fn chunked_as<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
+    pub fn chunked_cast<D>(&self, chunk_size: usize) -> Result<StackedChunkedArrayElem<B, D>>
     where
         D: ReadableArray,
         ArrayData: ArrayConvert<D>,
     {
-        StackedChunkedArrayElem::new(self.elems.iter().map(|x| x.chunked_as(chunk_size)))
+        StackedChunkedArrayElem::new(self.elems.iter().map(|x| x.chunked_cast(chunk_size)))
     }
 }
 
