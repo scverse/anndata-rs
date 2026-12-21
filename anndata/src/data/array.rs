@@ -151,6 +151,16 @@ where
     }
 }
 
+/// Converts CSR and CSC matrices like [`DynIndSparseMatrix`] does.
+impl<N, T: SpIndex> ArrayConvert<CsMatI<N, T, u64>> for ArrayData
+where
+    DynIndSparseMatrix: ArrayConvert<CsMatI<N, T, u64>>,
+{
+    fn try_convert(self) -> Result<CsMatI<N, T, u64>> {
+        DynIndSparseMatrix::try_from(self)?.try_convert()
+    }
+}
+
 macro_rules! impl_arraydata_traits {
     ($($ty:ty),*) => {
         $(

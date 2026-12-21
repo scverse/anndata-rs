@@ -428,7 +428,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
             || {
                 group
                     .open_dataset("data")?
-                    .read_array::<N, Ix1>()
+                    .read_array_cast::<N, Ix1>()
                     .map(|x| x.into_raw_vec_and_offset().0)
             },
             || {
@@ -489,7 +489,7 @@ impl<N: BackendData, I: sprs::SpIndex + BackendData + num::FromPrimitive + num::
                 || {
                     group
                         .open_dataset("data")?
-                        .read_array_slice::<N, _, Ix1>(&[&slice])
+                        .read_array_slice_cast::<N, Ix1, _>(&[&slice])
                         .map(|x| x.into_raw_vec_and_offset().0)
                 },
                 || read_indices_slice::<B, _, I, _>(&group.open_dataset("indices")?, &[&slice]),

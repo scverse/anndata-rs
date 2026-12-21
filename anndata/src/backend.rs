@@ -1,5 +1,7 @@
 mod datatype;
-use crate::data::{ArrayConvert, DynArray, SelectInfo, SelectInfoElem, Shape};
+use crate::data::{
+    DynArray, SelectInfo, SelectInfoBounds, SelectInfoElem, SelectInfoElemBounds, Shape,
+};
 pub use datatype::{BackendData, DataType, ScalarType};
 
 use anyhow::{Result, bail};
@@ -52,6 +54,26 @@ impl WriteConfig {
             block_size: Some(block_size),
         }
     }
+}
+
+/// Rows of the first axis to convert at once when casting while reading or writing:
+/// about a million elements, rounded up to whole storage blocks so each is accessed once.
+/// Smaller pieces make the per-call overhead dominate.
+pub(crate) fn cast_block_rows(block_shape: Option<Shape>, row_size: usize) -> usize {
+    let rows = ((1 << 20) / row_size.max(1)).max(1);
+    block_shape.map_or(rows, |b| rows.next_multiple_of(b[0].max(1)))
+}
+
+/// Split `range` into pieces aligned to blocks of `block` rows, so each block is accessed once.
+pub(crate) fn block_ranges(
+    range: std::ops::Range<usize>,
+    block: usize,
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let std::ops::Range { start, end } = range;
+    (start / block * block..end)
+        .step_by(block)
+        .map(move |s| s.max(start)..(s + block).min(end))
+        .filter(|r| !r.is_empty())
 }
 
 thread_local! {
@@ -315,16 +337,55 @@ pub trait DatasetOp<B: Backend + ?Sized> {
 
     /// Read the part of the dataset given by `selection`, converting to `T`.
     ///
+    /// A contiguous range of the first axis is converted in pieces of whole storage blocks
+    /// (Zarr shards, HDF5 chunks) of about a million elements,
+    /// so the unconverted data is never all in memory.
+    /// Other selections are converted at once.
+    ///
     /// # Errors
     ///
     /// Returns an error if the selection is invalid, the backend fails to read, or the data cannot be converted to `T`.
     fn read_array_slice_cast<T, D, S>(&self, selection: &[S]) -> Result<Array<T, D>>
     where
-        DynArray: ArrayConvert<Array<T, D>>,
+        T: BackendData,
         D: Dimension,
         S: AsRef<SelectInfoElem>,
     {
-        self.read_dyn_array_slice(selection)?.try_convert()
+        if self.dtype()? == T::DTYPE {
+            return self.read_array_slice(selection);
+        }
+        let shape = self.shape();
+        let bounds = SelectInfoBounds::new(&selection, &shape)?;
+        let Some(SelectInfoElemBounds::Slice(first)) = bounds.iter().next().filter(|s| match s {
+            SelectInfoElemBounds::Slice(s) => s.step == 1,
+            SelectInfoElemBounds::Index(_) => false,
+        }) else {
+            // Scalars and index selections are converted at once:
+            // in pieces, index selections would decompress the same blocks repeatedly.
+            let arr = T::from_dyn_arr(self.read_dyn_array_slice(selection)?)?;
+            return Ok(arr.into_dimensionality()?);
+        };
+        let out_shape = bounds.out_shape();
+        let block = cast_block_rows(
+            self.write_block_shape(),
+            out_shape.as_ref()[1..].iter().product(),
+        );
+        let rest = selection.get(1..).unwrap_or_default();
+        let mut data = Vec::with_capacity(bounds.out_size());
+        for piece in block_ranges(first.start..first.end, block) {
+            let piece = SelectInfoElem::from(piece);
+            let sel: Vec<SelectInfoElem> = std::iter::once(piece)
+                .chain(rest.iter().map(|s| s.as_ref().clone()))
+                .collect();
+            let arr = T::from_dyn_arr(self.read_dyn_array_slice(&sel)?)?;
+            // iterating an `ArrayD` is slow, so move the buffer when it is in logical order
+            if arr.is_standard_layout() {
+                data.append(&mut arr.into_raw_vec_and_offset().0);
+            } else {
+                data.extend(arr);
+            }
+        }
+        Ok(Array::from_shape_vec(out_shape.as_ref(), data)?.into_dimensionality()?)
     }
 
     /// Read the whole dataset.
@@ -355,10 +416,10 @@ pub trait DatasetOp<B: Backend + ?Sized> {
     /// Returns an error if the backend fails to read the dataset or the data cannot be converted to `T`.
     fn read_array_cast<T, D>(&self) -> Result<Array<T, D>>
     where
-        DynArray: ArrayConvert<Array<T, D>>,
+        T: BackendData,
         D: Dimension,
     {
-        self.read_dyn_array()?.try_convert()
+        self.read_array_slice_cast(SelectInfo::full_slice(self.shape().ndim()).as_ref())
     }
 
     /// Read the dataset as a scalar.
@@ -550,4 +611,17 @@ pub fn read_containers<B: Backend, T: Send>(
             Ok((k, v))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_ranges;
+
+    #[test]
+    fn test_block_ranges() {
+        let r = |range, block| block_ranges(range, block).collect::<Vec<_>>();
+        assert_eq!(r(5..14, 4), [5..8, 8..12, 12..14]);
+        assert_eq!(r(0..8, 4), [0..4, 4..8]);
+        assert_eq!(r(5..5, 4), [] as [std::ops::Range<usize>; 0]);
+    }
 }

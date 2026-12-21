@@ -490,7 +490,7 @@ impl DatasetOp<Zarr> for ZarrDataset {
             ScalarType::Bool => read_arr::<bool, _, D>(self, selection)?.into(),
             ScalarType::String => read_arr::<String, _, D>(self, selection)?.into(),
         };
-        Ok(BackendData::from_dyn_arr(array)?.into_dimensionality::<D>()?)
+        Ok(T::from_dyn_arr(array)?.into_dimensionality::<D>()?)
     }
 
     fn write_array_slice<S, T, D>(&self, arr: CowArray<'_, T, D>, selection: &[S]) -> Result<()>

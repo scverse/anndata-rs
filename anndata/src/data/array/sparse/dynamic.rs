@@ -74,9 +74,25 @@ where
     }
 }
 
+/// Converts the values like `DynArray` does, and casts the indices to `T`.
+impl<N, T> ArrayConvert<CsMatI<N, T, u64>> for DynIndSparseMatrix
+where
+    T: SpIndex + num::Integer + num::FromPrimitive,
+    DynSparseMatrix<T>: TryFrom<DynIndSparseMatrix, Error = anyhow::Error>,
+    DynArray: ArrayConvert<Array1<N>>,
+{
+    fn try_convert(self) -> Result<CsMatI<N, T, u64>> {
+        DynSparseMatrix::<T>::try_from(self)?.try_convert()
+    }
+}
+
 impl<T: SpIndex + num::Integer + num::FromPrimitive> DynSparseMatrix<T> {
-    /// Convert the index type, failing if an index doesn't fit.
-    fn cast_index<U: SpIndex + num::Integer + num::FromPrimitive>(
+    /// Convert the index type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an index doesn't fit in `U`.
+    pub fn cast_index<U: SpIndex + num::Integer + num::FromPrimitive>(
         self,
     ) -> Result<DynSparseMatrix<U>> {
         fn cast<N, T: SpIndex, U: SpIndex + num::FromPrimitive>(
