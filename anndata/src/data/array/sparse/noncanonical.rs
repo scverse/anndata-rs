@@ -4,7 +4,7 @@ use crate::backend::*;
 use crate::data::utils::to_usize;
 use crate::data::{
     SelectInfoBounds, SelectInfoElemBounds,
-    array::utils::{coo_to_unsorted_cs, cs_major_minor_index},
+    array::utils::coo_to_unsorted_cs,
     data_traits::*,
     slice::{SelectInfoElem, Shape},
 };
@@ -18,7 +18,7 @@ use num::ToPrimitive;
 use sprs::{CsMatI, TriMatI};
 
 use super::DynSparseMatrix;
-use super::sprs::{read_indices, read_indices_slice};
+use super::sprs::{read_indices, read_indices_slice, select_compressed};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DynCsrNonCanonical<I = u64> {
@@ -581,24 +581,17 @@ impl<N: Clone, I: sprs::SpIndex + num::Integer + num::FromPrimitive> Selectable
     for CsrNonCanonical<N, I>
 {
     fn select(&self, info: &SelectInfoBounds) -> Self {
-        let select = info;
-        let major = select.as_ref()[0].to_vec();
-        let minor = select.as_ref()[1].to_vec();
-        let (indptr, indices, data) = cs_major_minor_index(
-            major.iter().copied(),
-            minor.iter().copied(),
-            self.num_cols,
+        let (rows, cols) = (&info.as_ref()[0], &info.as_ref()[1]);
+        let (indptr, indices, data) = select_compressed(
             &self.offsets,
             &self.indices,
             &self.values,
+            self.num_cols,
+            rows,
+            cols,
+            false,
         );
-        Self::new_unchecked(
-            select.as_ref()[0].len(),
-            select.as_ref()[1].len(),
-            indptr,
-            indices,
-            data,
-        )
+        Self::new_unchecked(rows.len(), cols.len(), indptr, indices, data)
     }
 }
 
