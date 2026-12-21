@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use itertools::Itertools;
 use num::Integer;
 use num::traits::{FromPrimitive, ToPrimitive};
-use sprs::{CsMatI, SpIndex};
+use sprs::CsMatI;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatError {
@@ -130,92 +130,6 @@ impl<B: Backend, T: BackendData> ExtendableDataset<B, T> {
         self.dataset.reshape(&self.size)?;
         Ok(self.dataset)
     }
-}
-
-/// row and column indexing of `csr_matrix`
-/// - `major_idx`: `row_idx` of `csr_matrix`, `col_idx` of `csc_matrix`
-/// - `minor_idx`: `col_idx` of `csr_matrix`, `row_idx` of `csc_matrix`
-/// - `len_minor`: number of columns/rows of in the `csr_matrix`/`csc_matrix`
-/// - offset: offsets (indptr)
-/// - indices: minor indices
-/// - data: values in the matrix
-///
-/// The indices must be valid, i.e. checked like [`CsrNonCanonical::from_csr_data`] does.
-pub(crate) fn cs_major_minor_index<I1, I2, Ix, T>(
-    major_idx: I1,
-    minor_idx: I2,
-    len_minor: usize,
-    offsets: &[u64],
-    indices: &[Ix],
-    data: &[T],
-) -> (Vec<u64>, Vec<Ix>, Vec<T>)
-where
-    I1: Iterator<Item = usize> + Clone,
-    I2: Iterator<Item = usize> + Clone,
-    Ix: SpIndex,
-    T: Clone,
-{
-    // Compute the occurrence of each minor index, as the same index can occur multiple times
-    let mut minor_idx_count = vec![0; len_minor];
-    minor_idx.clone().for_each(|j| minor_idx_count[j] += 1);
-
-    // Compute new offsets (this is the row/column pointer array for the new matrix)
-    let mut new_nnz = 0;
-    let new_offsets = std::iter::once(0)
-        .chain(major_idx.clone().map(|i| {
-            (to_usize(offsets[i])..to_usize(offsets[i + 1]))
-                .for_each(|jj| new_nnz += minor_idx_count[indices[jj].index_unchecked()]);
-            new_nnz as u64
-        }))
-        .collect();
-
-    // Get the permutation that sorts the minor indices.
-    // Position in col_order corresponds to the sorted minor index.
-    // The values in col_order can be used to sort the original minor indices.
-    let col_order: Vec<Ix> = minor_idx
-        .enumerate()
-        .sorted_by_key(|(_, k)| *k)
-        .map(|(j, _)| Ix::from_usize(j))
-        .collect();
-
-    // Cumsum in-place to calculate the new index of each original index, assuming
-    // that the minor indices are already sorted.
-    // From the resultant vector: the index of each minor index j can be query by v[j-1].
-    // Note that v[j] - v[j-1] == 0 if j is not present in the selection.
-    (1..len_minor).for_each(|j| minor_idx_count[j] += minor_idx_count[j - 1]);
-
-    // populates indices/data entries for selected columns.
-    let mut new_indices = vec![Ix::from_usize(0); new_nnz];
-    let mut new_values: Vec<T> = Vec::with_capacity(new_nnz);
-    let mut n = 0;
-
-    // iterate over the row indices
-    major_idx.for_each(|i| {
-        let new_start = n;
-        // iterate over the columns indices of the current row from the original matrix
-        (to_usize(offsets[i])..to_usize(offsets[i + 1])).for_each(|jj| {
-            let j = indices[jj].index_unchecked(); // column index
-            let v = &data[jj]; // value
-
-            // we need to compute the new indices for the current row
-            let idx_offset = minor_idx_count[j];
-            let prev_offset = if j == 0 { 0 } else { minor_idx_count[j - 1] };
-            (prev_offset..idx_offset).for_each(|k| {
-                // Note we use col_order[k] to get the permutation of the k-th sorted index.
-                // We later use sort this permutation to get the correct order of minor indices.
-                new_indices[n] = col_order[k];
-                new_values.push(v.clone());
-                n += 1;
-            });
-        });
-
-        // Now we need to actually sort the indices and values of the current row
-        let mut permutation = permutation::sort(&new_indices[new_start..n]);
-        permutation.apply_slice_in_place(&mut new_indices[new_start..n]);
-        permutation.apply_slice_in_place(&mut new_values[new_start..n]);
-    });
-
-    (new_offsets, new_indices, new_values)
 }
 
 /// Converts matrix data given in triplet format to unsorted CSR/CSC, retaining any duplicated

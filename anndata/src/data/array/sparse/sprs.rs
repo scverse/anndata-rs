@@ -340,7 +340,7 @@ fn select_by_lookup<N, T, I>(
     positions: impl Fn(usize) -> I,
 ) -> (Vec<u64>, Vec<T>, Vec<N>)
 where
-    N: BackendData,
+    N: Clone,
     T: SpIndex,
     I: IntoIterator<Item = usize>,
 {
@@ -382,17 +382,21 @@ where
 /// Shared by the CSR and CSC branches of [`Selectable`]: the two differ only in
 /// which of rows/columns plays the major role. Output slots keep their source
 /// ordering, so a structurally valid input yields a structurally valid result.
-fn select_compressed<N, T>(
+///
+/// `minor_sorted` says whether minor indices are sorted within each slot.
+/// Non-canonical matrices pass `false`, which skips the binary-search path.
+pub(super) fn select_compressed<N, T>(
     indptr: &[u64],
     indices: &[T],
     data: &[N],
     minor_dim: usize,
     major_bounds: &SelectInfoElemBounds,
     minor_bounds: &SelectInfoElemBounds,
+    minor_sorted: bool,
 ) -> (Vec<u64>, Vec<T>, Vec<N>)
 where
-    N: BackendData,
-    T: BackendData + SpIndex + ToPrimitive,
+    N: Clone,
+    T: SpIndex,
 {
     // Exact nonzero count across the selected slots. Doubles as the allocation
     // size for whole-slot selections and as the amortisation budget for the
@@ -416,6 +420,7 @@ where
     // binary search bounds the run instead of testing every nonzero.
     if let SelectInfoElemBounds::Slice(range) = minor_bounds
         && range.step == 1
+        && minor_sorted
     {
         let (lo, hi) = (range.start, range.end);
         let estimate = estimate_output_nnz(nnz_scanned, hi.saturating_sub(lo), minor_dim);
@@ -491,6 +496,7 @@ impl<N: BackendData, T: BackendData + SpIndex + ToPrimitive + num::Integer + num
             minor_dim,
             major_bounds,
             minor_bounds,
+            true,
         );
 
         #[cfg(debug_assertions)]
@@ -901,7 +907,8 @@ impl<N: BackendData + ToPrimitive, T: BackendData + SpIndex>
 #[allow(clippy::cast_precision_loss, reason = "arbitrary test data")]
 mod sparse_tests {
     use super::*;
-    use sprs::CsMatI;
+    use crate::data::CsrNonCanonical;
+    use sprs::{CsMatI, TriMatI};
 
     #[test]
     fn test_vstack() {
@@ -977,31 +984,46 @@ mod sparse_tests {
     /// Exercises every branch of `select_compressed` against a dense reference:
     /// full minor axis, contiguous range, monotonic gather, reversed
     /// (non-monotonic) gather, and a selection repeating an index.
+    /// Also runs each case on a non-canonical copy whose rows are unsorted.
     #[test]
     fn test_select_matches_dense_reference() {
         let m = sample_csr(12, 9);
-        let all_cols: Vec<usize> = (0..9).collect();
         let rows: Vec<usize> = vec![0, 1, 3, 5, 8, 11];
 
-        let cases: Vec<(&str, Vec<usize>)> = vec![
-            ("full minor axis", all_cols.clone()),
-            ("contiguous range", (2..7).collect()),
-            ("monotonic gather", vec![0, 2, 5, 8]),
-            ("reversed", vec![8, 5, 2, 0]),
-            ("duplicated", vec![1, 1, 4, 4, 4]),
-            ("single column", vec![6]),
-            ("empty", vec![]),
+        let idx = |cols: Vec<usize>| (SelectInfoElem::Index(cols.clone()), cols);
+        let cases: Vec<(&str, (SelectInfoElem, Vec<usize>))> = vec![
+            ("full minor axis", idx((0..9).collect())),
+            ("full slice", (SelectInfoElem::full(), (0..9).collect())),
+            ("contiguous range", idx((2..7).collect())),
+            (
+                "contiguous slice",
+                (SelectInfoElem::from(2..7), (2..7).collect()),
+            ),
+            ("monotonic gather", idx(vec![0, 2, 5, 8])),
+            ("reversed", idx(vec![8, 5, 2, 0])),
+            ("duplicated", idx(vec![1, 1, 4, 4, 4])),
+            ("single column", idx(vec![6])),
+            ("empty", idx(vec![])),
         ];
 
-        for (label, cols) in cases {
-            let selected = m
-                .try_select(&[
-                    SelectInfoElem::Index(rows.clone()),
-                    SelectInfoElem::Index(cols.clone()),
-                ])
-                .unwrap();
+        // Reverse each row so minor indices are unsorted within their slot.
+        let (indptr, mut indices, mut data) = m.clone().into_raw_storage();
+        for w in indptr.windows(2) {
+            let slot = to_usize(w[0])..to_usize(w[1]);
+            indices[slot.clone()].reverse();
+            data[slot].reverse();
+        }
+        let nc = CsrNonCanonical::from_csr_data(12, 9, indptr, indices, data).unwrap();
+
+        for (label, (sel, cols)) in cases {
+            let info = [SelectInfoElem::Index(rows.clone()), sel];
             let expected = dense_select(&m, &rows, &cols);
+
+            let selected = m.try_select(&info).unwrap();
             assert_eq!(selected.cols(), cols.len(), "{label}: column count");
+            assert_matches_dense(&selected, &expected, cols.len());
+
+            let selected = TriMatI::from(&nc.try_select(&info).unwrap()).to_csr::<u64>();
             assert_matches_dense(&selected, &expected, cols.len());
         }
     }
@@ -1079,5 +1101,34 @@ mod sparse_tests {
         assert_eq!(selected.get(0, 1).copied().unwrap_or(0.0), 1.0);
         assert_eq!(selected.get(0, 2).copied().unwrap_or(0.0), 2.0);
         assert_eq!(selected.get(1, 0).copied().unwrap_or(0.0), 3.0);
+
+        // Non-canonical selection must not allocate per minor index either
+        // (e.g. a genome-wide base matrix with ~3e9 columns).
+        let cols = 1usize << 40;
+        let nc = CsrNonCanonical::from_csr_data(
+            2,
+            cols,
+            vec![0, 3, 4],
+            vec![1i64 << 39, 10, 10, 25_000_000],
+            vec![1.0f64, 2.0, 3.0, 4.0],
+        )
+        .unwrap();
+        let full = nc.try_select(&[SelectInfoElem::Index(vec![1, 0]), SelectInfoElem::full()]);
+        let (indptr, indices, data) = full.unwrap().disassemble();
+        assert_eq!(indptr, [0, 1, 4]);
+        assert_eq!(indices, [25_000_000, 1 << 39, 10, 10]);
+        assert_eq!(data, [4.0, 1.0, 2.0, 3.0]);
+
+        let gathered = nc
+            .try_select(&[
+                SelectInfoElem::full(),
+                SelectInfoElem::Index(vec![10, 1 << 39]),
+            ])
+            .unwrap();
+        let gathered = TriMatI::from(&gathered).to_csr::<u64>();
+        assert_eq!(gathered.shape(), (2, 2));
+        assert_eq!(gathered.nnz(), 2);
+        assert_eq!(gathered.get(0, 0).copied(), Some(5.0)); // duplicates summed
+        assert_eq!(gathered.get(0, 1).copied(), Some(1.0));
     }
 }
