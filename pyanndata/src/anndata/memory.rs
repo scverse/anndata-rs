@@ -4,7 +4,9 @@ use crate::data::{
 };
 
 use anndata::backend::{DataType, ScalarType};
-use anndata::data::{ArrayChunk, DataFrameIndex, SelectInfoElem, Shape, Stackable};
+use anndata::data::{
+    ArrayChunk, ArrayConvert, DataFrameIndex, ReadableArray, SelectInfoElem, Shape, Stackable,
+};
 use anndata::{self, ArrayElemOp, ElemCollectionOp, ElemOp, Selectable};
 use anndata::{AnnDataOp, ArrayData, AxisArraysOp, Backend, Data, HasShape};
 use anyhow::{Result, bail};
@@ -390,11 +392,16 @@ pub struct PyArrayIterator<D> {
     chunk_size: usize,
     total_rows: usize,
     current_row: usize,
-    phamtom: std::marker::PhantomData<D>,
+    /// Converts each chunk.
+    convert: fn(ArrayData) -> Result<D>,
 }
 
 impl<D> PyArrayIterator<D> {
-    pub(crate) fn new(array: PyArrayData, chunk_size: usize) -> PyResult<Self> {
+    pub(crate) fn new(
+        array: PyArrayData,
+        chunk_size: usize,
+        convert: fn(ArrayData) -> Result<D>,
+    ) -> PyResult<Self> {
         let Some(&total_rows) = array.shape().as_ref().iter().next() else {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "Cannot iterate 0D array",
@@ -405,7 +412,7 @@ impl<D> PyArrayIterator<D> {
             chunk_size,
             total_rows,
             current_row: 0,
-            phamtom: std::marker::PhantomData,
+            convert,
         })
     }
 }
@@ -425,10 +432,7 @@ where
             let j = std::cmp::min(self.total_rows, self.current_row + self.chunk_size);
             self.current_row = j;
             let slice = SelectInfoElem::from(i..j);
-            let data = self
-                .array
-                .select_axis(0, slice)
-                .and_then(|x| x.try_into().map_err(Into::into));
+            let data = self.array.select_axis(0, slice).and_then(self.convert);
             Some(data.map(|x| (x, i, j)))
         }
     }
@@ -682,7 +686,29 @@ impl ArrayElemOp for ArrayElem<'_> {
     {
         self.0
             .extract::<Option<PyArrayData>>()?
-            .map(|array| Ok(PyArrayIterator::new(array, chunk_size)?))
+            .map(|array| {
+                Ok(PyArrayIterator::new(array, chunk_size, |x| {
+                    x.try_into().map_err(Into::into)
+                })?)
+            })
+            .transpose()
+    }
+
+    fn chunks_cast<D>(&self, chunk_size: usize) -> Result<Option<Self::ArrayIter<D>>>
+    where
+        D: ReadableArray + Into<ArrayData> + TryFrom<ArrayData>,
+        <D as TryFrom<ArrayData>>::Error: Into<anyhow::Error>,
+        ArrayData: ArrayConvert<D>,
+    {
+        self.0
+            .extract::<Option<PyArrayData>>()?
+            .map(|array| {
+                Ok(PyArrayIterator::new(
+                    array,
+                    chunk_size,
+                    ArrayConvert::try_convert,
+                )?)
+            })
             .transpose()
     }
 }
