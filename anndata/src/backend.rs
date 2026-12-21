@@ -57,11 +57,11 @@ impl WriteConfig {
 }
 
 /// Rows of the first axis to convert at once when casting while reading or writing:
-/// one storage block, or about a million elements if unchunked (any rows are then efficient).
+/// about a million elements, rounded up to whole storage blocks so each is accessed once.
+/// Smaller pieces make the per-call overhead dominate.
 pub(crate) fn cast_block_rows(block_shape: Option<Shape>, row_size: usize) -> usize {
-    block_shape
-        .map_or((1 << 20) / row_size.max(1), |b| b[0])
-        .max(1)
+    let rows = ((1 << 20) / row_size.max(1)).max(1);
+    block_shape.map_or(rows, |b| rows.next_multiple_of(b[0].max(1)))
 }
 
 /// Split `range` into pieces aligned to blocks of `block` rows, so each block is accessed once.
@@ -337,9 +337,10 @@ pub trait DatasetOp<B: Backend + ?Sized> {
 
     /// Read the part of the dataset given by `selection`, converting to `T`.
     ///
-    /// Converts one storage block (a Zarr shard, an HDF5 chunk) of the first axis at a time,
+    /// A contiguous range of the first axis is converted in pieces of whole storage blocks
+    /// (Zarr shards, HDF5 chunks) of about a million elements,
     /// so the unconverted data is never all in memory.
-    /// Selections other than a contiguous range are read in groups of as many selected rows.
+    /// Other selections are converted at once.
     ///
     /// # Errors
     ///
@@ -355,8 +356,12 @@ pub trait DatasetOp<B: Backend + ?Sized> {
         }
         let shape = self.shape();
         let bounds = SelectInfoBounds::new(&selection, &shape)?;
-        let Some(first) = bounds.iter().next() else {
-            // 0-dimensional: a single value
+        let Some(SelectInfoElemBounds::Slice(first)) = bounds.iter().next().filter(|s| match s {
+            SelectInfoElemBounds::Slice(s) => s.step == 1,
+            SelectInfoElemBounds::Index(_) => false,
+        }) else {
+            // Scalars and index selections are converted at once:
+            // in pieces, index selections would decompress the same blocks repeatedly.
             let arr = T::from_dyn_arr(self.read_dyn_array_slice(selection)?)?;
             return Ok(arr.into_dimensionality()?);
         };
@@ -365,21 +370,20 @@ pub trait DatasetOp<B: Backend + ?Sized> {
             self.write_block_shape(),
             out_shape.as_ref()[1..].iter().product(),
         );
-        let pieces: Vec<SelectInfoElem> = match first {
-            SelectInfoElemBounds::Slice(s) if s.step == 1 => block_ranges(s.start..s.end, block)
-                .map(Into::into)
-                .collect(),
-            _ => (first.to_vec().chunks(block))
-                .map(|c| c.to_vec().into())
-                .collect(),
-        };
         let rest = selection.get(1..).unwrap_or_default();
         let mut data = Vec::with_capacity(bounds.out_size());
-        for piece in pieces {
+        for piece in block_ranges(first.start..first.end, block) {
+            let piece = SelectInfoElem::from(piece);
             let sel: Vec<SelectInfoElem> = std::iter::once(piece)
                 .chain(rest.iter().map(|s| s.as_ref().clone()))
                 .collect();
-            data.extend(T::from_dyn_arr(self.read_dyn_array_slice(&sel)?)?);
+            let arr = T::from_dyn_arr(self.read_dyn_array_slice(&sel)?)?;
+            // iterating an `ArrayD` is slow, so move the buffer when it is in logical order
+            if arr.is_standard_layout() {
+                data.append(&mut arr.into_raw_vec_and_offset().0);
+            } else {
+                data.extend(arr);
+            }
         }
         Ok(Array::from_shape_vec(out_shape.as_ref(), data)?.into_dimensionality()?)
     }

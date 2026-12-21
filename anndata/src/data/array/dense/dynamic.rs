@@ -442,16 +442,21 @@ macro_rules! int_cast {
     (String, $data:expr) => {
         unreachable!()
     };
-    ($variant:ident, $data:expr) => {{
-        let data = $data;
-        let shape = data.raw_dim();
-        // logical iteration order == standard layout, so `from_shape_vec` restores the array
-        let vec = data
-            .into_iter()
-            .map(|x| x.try_into())
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Array::from_shape_vec(shape, vec)?.into_dimensionality()?)
-    }};
+    ($variant:ident, $data:expr) => {
+        Ok(try_mapv(&$data, |x| Ok(x.try_into()?))?.into_dimensionality()?)
+    };
+}
+
+/// Like [`Array::mapv`], but fallible.
+fn try_mapv<A: Copy, B, D: Dimension>(
+    arr: &Array<A, D>,
+    f: impl FnMut(A) -> Result<B>,
+) -> Result<Array<B, D>> {
+    // iterating an `ArrayD` is slow, so iterate the memory in logical order instead
+    let arr = arr.as_standard_layout();
+    let slice = arr.as_slice().context("standard layout is contiguous")?;
+    let vec = slice.iter().copied().map(f).collect::<Result<Vec<_>>>()?;
+    Ok(Array::from_shape_vec(arr.raw_dim(), vec)?)
 }
 
 macro_rules! impl_int_array_convert {
@@ -489,15 +494,12 @@ impl<D: Dimension> ArrayConvert<Array<f32, D>> for DynArray {
                 Ok($data.mapv(f32::from).into_dimensionality()?)
             };
             // fails on values outside f32's range
-            ($variant:ident, $data:expr) => {{
-                let data = $data;
-                let shape = data.raw_dim();
-                let vec = data
-                    .into_iter()
-                    .map(|x| <f32 as num::NumCast>::from(x).context("value out of range"))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Array::from_shape_vec(shape, vec)?.into_dimensionality()?)
-            }};
+            ($variant:ident, $data:expr) => {
+                Ok(try_mapv(&$data, |x| {
+                    <f32 as num::NumCast>::from(x).context("value out of range")
+                })?
+                .into_dimensionality()?)
+            };
         }
         crate::macros::dyn_map!(self, DynArray, fun)
     }
