@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/scverse/anndata-rs/compare/anndata-v0.10.0...anndata-v0.11.0) - 2026-12-21
+
+### Added
+
+- casting reads ([#92](https://github.com/scverse/anndata-rs/pull/92))
+
+### Fixed
+
+- [**breaking**] make `from_csr_data` use the same types as `to_~`` ([#90](https://github.com/scverse/anndata-rs/pull/90))
+- efficient `CsrNonCanonical::select` ([#89](https://github.com/scverse/anndata-rs/pull/89))
+
 ## [0.10.0](https://github.com/scverse/anndata-rs/compare/anndata-v0.9.0...anndata-v0.10.0) - 2026-12-20
 
 ### Added
