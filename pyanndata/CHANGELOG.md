@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.9.1...pyanndata-v0.9.2) - 2026-12-22
+
+### Fixed
+
+- don’t write on open ([#95](https://github.com/scverse/anndata-rs/pull/95))
+- add `chunks_cast` iter type ([#93](https://github.com/scverse/anndata-rs/pull/93))
+
 ## [0.9.0](https://github.com/scverse/anndata-rs/compare/pyanndata-v0.8.0...pyanndata-v0.9.0) - 2026-12-20
 
 ### Added
