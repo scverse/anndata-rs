@@ -252,7 +252,7 @@ impl AnnDataSet {
     /// -------
     /// PyElemCollection
     #[getter(uns)]
-    pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
+    pub fn get_uns(&self) -> Result<PyElemCollection> {
         self.0.get_uns()
     }
     #[setter(uns)]
@@ -261,7 +261,7 @@ impl AnnDataSet {
     }
 
     #[getter(obsm)]
-    pub fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_obsm(&self) -> Result<PyAxisArrays> {
         self.0.get_obsm()
     }
     #[setter(obsm)]
@@ -270,7 +270,7 @@ impl AnnDataSet {
     }
 
     #[getter(obsp)]
-    pub fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_obsp(&self) -> Result<PyAxisArrays> {
         self.0.get_obsp()
     }
     #[setter(obsp)]
@@ -279,7 +279,7 @@ impl AnnDataSet {
     }
 
     #[getter(varm)]
-    pub fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_varm(&self) -> Result<PyAxisArrays> {
         self.0.get_varm()
     }
     #[setter(varm)]
@@ -288,7 +288,7 @@ impl AnnDataSet {
     }
 
     #[getter(varp)]
-    pub fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_varp(&self) -> Result<PyAxisArrays> {
         self.0.get_varp()
     }
     #[setter(varp)]
@@ -434,11 +434,11 @@ trait AnnDataSetTrait: Send + Sync + Downcast {
     fn get_x(&self) -> Result<Option<PyArrayElem>>;
     fn get_obs(&self) -> Result<Option<PyDataFrameElem>>;
     fn get_var(&self) -> Result<Option<PyDataFrameElem>>;
-    fn get_uns(&self) -> Result<Option<PyElemCollection>>;
-    fn get_obsm(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_obsp(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_varm(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_varp(&self) -> Result<Option<PyAxisArrays>>;
+    fn get_uns(&self) -> Result<PyElemCollection>;
+    fn get_obsm(&self) -> Result<PyAxisArrays>;
+    fn get_obsp(&self) -> Result<PyAxisArrays>;
+    fn get_varm(&self) -> Result<PyAxisArrays>;
+    fn get_varp(&self) -> Result<PyAxisArrays>;
 
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()>;
     fn set_var(&self, var: Option<Bound<'_, PyAny>>) -> Result<()>;
@@ -523,30 +523,30 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
         let var = inner.get_anno().get_var();
         Ok((!var.is_none()).then(|| var.clone().into()))
     }
-    fn get_uns(&self) -> Result<Option<PyElemCollection>> {
+    fn get_uns(&self) -> Result<PyElemCollection> {
         let inner = self.inner()?;
         let uns = inner.get_anno().uns()?;
-        Ok((!uns.is_none()).then(|| uns.clone().into()))
+        Ok(uns.clone().into())
     }
-    fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
+    fn get_obsm(&self) -> Result<PyAxisArrays> {
         let inner = self.inner()?;
         let obsm = inner.get_anno().obsm()?;
-        Ok((!obsm.is_none()).then(|| obsm.clone().into()))
+        Ok(obsm.clone().into())
     }
-    fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
+    fn get_obsp(&self) -> Result<PyAxisArrays> {
         let inner = self.inner()?;
         let obsp = inner.get_anno().obsp()?;
-        Ok((!obsp.is_none()).then(|| obsp.clone().into()))
+        Ok(obsp.clone().into())
     }
-    fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
+    fn get_varm(&self) -> Result<PyAxisArrays> {
         let inner = self.inner()?;
         let varm = inner.get_anno().varm()?;
-        Ok((!varm.is_none()).then(|| varm.clone().into()))
+        Ok(varm.clone().into())
     }
-    fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
+    fn get_varp(&self) -> Result<PyAxisArrays> {
         let inner = self.inner()?;
         let varp = inner.get_anno().varp()?;
-        Ok((!varp.is_none()).then(|| varp.clone().into()))
+        Ok(varp.clone().into())
     }
 
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()> {

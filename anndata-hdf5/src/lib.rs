@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 pub struct H5;
 
+#[derive(Clone)]
 pub struct H5File(File);
 
 impl Deref for H5File {
@@ -99,8 +100,19 @@ fn create_group(group: &Group, name: &str) -> Result<H5Group> {
     Ok(H5Group(group.create_group(name)?))
 }
 
-fn open_group(group: &Group, name: &str) -> Result<H5Group> {
-    Ok(H5Group(group.group(name)?))
+fn open_group(group: &Group, name: &str) -> Result<H5Group, IoError> {
+    group
+        .group(name)
+        .map(H5Group)
+        .map_err(|e| io_error(e, name))
+}
+
+fn io_error(e: hdf5::Error, name: &str) -> IoError {
+    if e.contains_minor(hdf5::MinorErrorCode::NotFound) {
+        IoError::NotFound(name.to_owned())
+    } else {
+        IoError::Other(e.into())
+    }
 }
 
 fn new_dataset<T: BackendData>(
@@ -152,8 +164,11 @@ fn new_dataset<T: BackendData>(
     Ok(H5Dataset(dataset))
 }
 
-fn open_dataset(group: &Group, name: &str) -> Result<H5Dataset> {
-    Ok(H5Dataset(group.dataset(name)?))
+fn open_dataset(group: &Group, name: &str) -> Result<H5Dataset, IoError> {
+    group
+        .dataset(name)
+        .map(H5Dataset)
+        .map_err(|e| io_error(e, name))
 }
 
 fn delete(group: &Group, name: &str) -> Result<()> {
@@ -410,7 +425,7 @@ impl GroupOp<H5> for H5File {
         create_group(self, name)
     }
 
-    fn open_group(&self, name: &str) -> Result<<H5 as Backend>::Group> {
+    fn open_group(&self, name: &str) -> Result<<H5 as Backend>::Group, IoError> {
         open_group(self, name)
     }
 
@@ -423,7 +438,7 @@ impl GroupOp<H5> for H5File {
         new_dataset::<T>(self, name, shape, config)
     }
 
-    fn open_dataset(&self, name: &str) -> Result<<H5 as Backend>::Dataset> {
+    fn open_dataset(&self, name: &str) -> Result<<H5 as Backend>::Dataset, IoError> {
         open_dataset(self, name)
     }
 
@@ -453,7 +468,7 @@ impl GroupOp<H5> for H5Group {
         create_group(self, name)
     }
 
-    fn open_group(&self, name: &str) -> Result<<H5 as Backend>::Group> {
+    fn open_group(&self, name: &str) -> Result<<H5 as Backend>::Group, IoError> {
         open_group(self, name)
     }
 
@@ -466,7 +481,7 @@ impl GroupOp<H5> for H5Group {
         new_dataset::<T>(self, name, shape, config)
     }
 
-    fn open_dataset(&self, name: &str) -> Result<<H5 as Backend>::Dataset> {
+    fn open_dataset(&self, name: &str) -> Result<<H5 as Backend>::Dataset, IoError> {
         open_dataset(self, name)
     }
 

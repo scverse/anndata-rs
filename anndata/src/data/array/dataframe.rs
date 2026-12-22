@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::backend::{
-    AttributeOp, Backend, BackendData, DataContainer, DatasetOp, GroupOp, ScalarType,
+    AttributeOp, Backend, BackendData, DataContainer, DatasetOp, GroupOp, IoError, ScalarType,
 };
 use crate::data::array::{
     CategoricalArray, DynArray,
@@ -46,10 +46,10 @@ impl Writable for DataFrame {
         location: &G,
         name: &str,
     ) -> Result<DataContainer<B>> {
-        let mut group = if location.exists(name)? {
-            location.open_group(name)?
-        } else {
-            location.new_group(name)?
+        let mut group = match location.open_group(name) {
+            Ok(group) => group,
+            Err(IoError::NotFound(_)) => location.new_group(name)?,
+            Err(e) => return Err(e.into()),
         };
         self.metadata().save(&mut group)?;
 
@@ -187,6 +187,7 @@ impl ReadableArray for DataFrame {
                     .as_group()?
                     .open_dataset(name)
                     .map(DataContainer::Dataset)
+                    .map_err(anyhow::Error::from)
                     .and_then(|x| read_series::<B>(&x))
                     .with_context(|| format!("Failed to read series: {name}"))?;
                 let mut series = series.take_slice(indices.as_slice())?;

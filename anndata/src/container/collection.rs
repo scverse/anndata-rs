@@ -1,10 +1,10 @@
 use crate::{
-    backend::{AttributeOp, Backend, DataContainer, GroupOp, read_containers},
-    container::base::{ArrayElem, Elem, Slot, StackedArrayElem},
+    backend::{AttributeOp, Backend, DataContainer, GroupOp, IoError, read_containers},
+    container::base::{ArrayElem, Elem, Inner, Slot, StackedArrayElem},
     data::*,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use itertools::Itertools;
 use log::warn;
 use parking_lot::{Mutex, MutexGuard};
@@ -70,46 +70,145 @@ impl<B: Backend> InnerElemCollection<B> {
     }
 }
 
-#[derive(Debug)]
-pub struct ElemCollection<B: Backend>(Slot<InnerElemCollection<B>>);
-
-impl<B: Backend> Clone for ElemCollection<B> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
+/// The contents of a [`Collection`]: a group and the elements read from it.
+pub trait InnerCollection {
+    /// Whether it holds no elements.
+    fn is_empty(&self) -> bool;
+    /// Drop every element from all its references, without deleting anything.
+    fn drop_elems(&self);
+    /// Delete the group from the backend.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
+    fn delete(&self) -> Result<()>;
 }
 
-impl<B: Backend> Deref for ElemCollection<B> {
-    type Target = Slot<InnerElemCollection<B>>;
+/// Creates a collection's group in the file, so a missing one is only written on the first `add`.
+pub(crate) type Init<T> = Arc<dyn Fn() -> Result<Collection<T>> + Send + Sync>;
 
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
+/// A group of elements ([`ElemCollection`] or [`AxisArrays`]).
+/// It is empty if its group was not created yet, was deleted, or the file was closed.
+pub struct Collection<T> {
+    slot: Slot<T>,
+    /// Shared by all clones, so closing the file stops every one from re-creating the group.
+    init: Slot<Init<T>>,
 }
 
-impl<B: Backend> Display for ElemCollection<B> {
+pub type ElemCollection<B> = Collection<InnerElemCollection<B>>;
+pub type AxisArrays<B> = Collection<InnerAxisArrays<B>>;
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Collection<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
+        std::fmt::Debug::fmt(&self.slot, f)
     }
 }
 
-impl<B: Backend> DerefMut for ElemCollection<B> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+impl<T> Clone for Collection<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            init: self.init.clone(),
+        }
     }
 }
 
-impl<B: Backend> ElemCollection<B> {
+impl<T: Display> Display for Collection<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.slot.fmt(f)
+    }
+}
+
+impl<T: InnerCollection> Collection<T> {
     #[must_use]
     pub fn empty() -> Self {
-        Self(Slot::none())
+        Self::from_slot(Slot::none())
+    }
+
+    fn from_inner(inner: T) -> Self {
+        Self::from_slot(Slot::new(inner))
+    }
+
+    fn from_slot(slot: Slot<T>) -> Self {
+        Self {
+            slot,
+            init: Slot::none(),
+        }
+    }
+
+    /// Make the first write create the group with `init` while the collection is empty.
+    pub(crate) fn with_init(self, init: Init<T>) -> Self {
+        self.init.insert(init);
+        self
+    }
+
+    /// Lock the collection for reading. `None` if it is empty.
+    pub fn lock(&self) -> MutexGuard<'_, Option<T>> {
+        self.slot.lock()
+    }
+
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.slot.is_none()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.lock().as_ref().is_none_or(|x| x.data.is_empty())
+        self.lock().as_ref().is_none_or(T::is_empty)
     }
 
+    /// Like [`Slot::inner`], but first creates the group if it is missing.
+    pub(crate) fn inner_or_init(&self) -> Result<Inner<'_, T>> {
+        let mut slot = self.slot.lock();
+        if slot.is_none()
+            && let Some(init) = self.init.lock().clone()
+        {
+            *slot = init()?.slot.extract();
+        }
+        MutexGuard::try_map(slot, Option::as_mut).map_err(|_| anyhow!("the collection is closed"))
+    }
+
+    /// Drop the collection and its elements from all references, without deleting anything,
+    /// and stop it from creating its group again (used when closing the file).
+    pub fn drop(&self) {
+        // First, so no concurrent write re-creates the group after it is gone.
+        self.init.drop();
+        if let Some(x) = self.slot.extract() {
+            x.drop_elems();
+        }
+    }
+
+    /// Delete the collection from the backend and drop it and its elements.
+    /// The next write creates it again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend fails to delete the group.
+    pub fn clear(&self) -> Result<()> {
+        let mut slot = self.slot.lock();
+        if let Some(x) = slot.as_ref() {
+            x.delete()?;
+            x.drop_elems();
+        }
+        *slot = None;
+        Ok(())
+    }
+}
+
+impl<B: Backend> InnerCollection for InnerElemCollection<B> {
+    fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+    fn drop_elems(&self) {
+        self.data.values().for_each(Slot::drop);
+    }
+    fn delete(&self) -> Result<()> {
+        let g = &self.container;
+        g.store()?.delete(&g.path().to_string_lossy())
+    }
+}
+
+impl<B: Backend> ElemCollection<B> {
     /// Open the collection stored in `container`, reading all its elements.
     ///
     /// # Errors
@@ -117,26 +216,7 @@ impl<B: Backend> ElemCollection<B> {
     /// Returns an error if the backend fails to read the group or one of its elements.
     pub fn new(container: B::Group) -> Result<Self> {
         let data = read_containers(&container, Elem::try_from)?;
-        let collection = InnerElemCollection { container, data };
-        Ok(Self(Slot::new(collection)))
-    }
-
-    /// Delete the collection from the backend and drop it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the backend fails to delete the group.
-    pub fn clear(&self) -> Result<()> {
-        self.0
-            .lock()
-            .as_ref()
-            .map(|x| {
-                let g = &x.container;
-                g.store()?.delete(&g.path().to_string_lossy())
-            })
-            .transpose()?;
-        self.0.drop();
-        Ok(())
+        Ok(Self::from_inner(InnerElemCollection { container, data }))
     }
 }
 
@@ -317,10 +397,11 @@ impl<B: Backend> InnerAxisArrays<B> {
         };
         let store = self.container.store()?;
         let obs_or_var = indexed_axis.as_str();
-        if !store.exists(obs_or_var)? {
-            return Ok(None);
-        }
-        let index = DataFrameIndex::read(&DataContainer::<B>::open(&store, obs_or_var)?)?;
+        let index = match DataContainer::<B>::open(&store, obs_or_var) {
+            Ok(container) => DataFrameIndex::read(&container)?,
+            Err(IoError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
         Ok((!index.is_empty()).then_some(index))
     }
 
@@ -473,46 +554,20 @@ impl<B: Backend> InnerAxisArrays<B> {
     }
 }
 
-#[derive(Debug)]
-pub struct AxisArrays<B: Backend>(Slot<InnerAxisArrays<B>>);
-
-impl<B: Backend> std::fmt::Display for AxisArrays<B> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+impl<B: Backend> InnerCollection for InnerAxisArrays<B> {
+    fn is_empty(&self) -> bool {
+        self.data.is_empty()
     }
-}
-
-impl<B: Backend> Clone for AxisArrays<B> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
+    fn drop_elems(&self) {
+        self.data.values().for_each(Slot::drop);
     }
-}
-
-impl<B: Backend> Deref for AxisArrays<B> {
-    type Target = Slot<InnerAxisArrays<B>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<B: Backend> DerefMut for AxisArrays<B> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+    fn delete(&self) -> Result<()> {
+        let g = &self.container;
+        g.store()?.delete(&g.path().to_string_lossy())
     }
 }
 
 impl<B: Backend> AxisArrays<B> {
-    #[must_use]
-    pub fn empty() -> Self {
-        Self(Slot::none())
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.lock().as_ref().is_none_or(|x| x.data.is_empty())
-    }
-
     /// Open the axis arrays stored in `group`.
     ///
     /// # Errors
@@ -570,25 +625,7 @@ impl<B: Backend> AxisArrays<B> {
             axis,
             data,
         };
-        Ok(Self(Slot::new(arrays)))
-    }
-
-    /// Delete the arrays from the backend and drop them.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the backend fails to delete the group.
-    pub fn clear(&self) -> Result<()> {
-        self.0
-            .lock()
-            .as_ref()
-            .map(|x| {
-                let g = &x.container;
-                g.store()?.delete(&g.path().to_string_lossy())
-            })
-            .transpose()?;
-        self.0.drop();
-        Ok(())
+        Ok(Self::from_inner(arrays))
     }
 }
 
@@ -642,18 +679,25 @@ impl<B: Backend> StackedAxisArrays<B> {
     }
 
     pub(crate) fn new(axis: Axis, arrays: &[AxisArrays<B>]) -> Result<Self> {
-        if arrays.iter().any(|x| x.is_none()) {
+        if arrays.iter().any(AxisArrays::is_none) {
             return Ok(Self::empty(axis));
         }
 
         for x in arrays {
-            ensure!(x.inner()?.axis == axis, "Axis mismatch");
+            ensure!(
+                x.lock().as_ref().is_some_and(|x| x.axis == axis),
+                "Axis mismatch"
+            );
         }
 
         let shared_keys: HashSet<String> = arrays
             .iter()
-            .map(|x| anyhow::Ok(x.inner()?.keys().cloned().collect::<HashSet<_>>()))
-            .process_results(|sets| sets.reduce(|a, b| a.intersection(&b).cloned().collect()))?
+            .map(|x| {
+                x.lock()
+                    .as_ref()
+                    .map_or_else(HashSet::new, |x| x.keys().cloned().collect())
+            })
+            .reduce(|a, b| a.intersection(&b).cloned().collect())
             .unwrap_or_default();
 
         let mut ignore_keys = Vec::new();

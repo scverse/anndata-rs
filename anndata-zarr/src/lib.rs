@@ -184,8 +184,8 @@ impl GroupOp<Zarr> for ZarrStore {
     }
 
     /// Open an existing group.
-    fn open_group(&self, name: &str) -> Result<<Zarr as Backend>::Group> {
-        let group = zarrs::group::Group::open(self.inner.clone(), &canoincalize_path(name))?;
+    fn open_group(&self, name: &str) -> Result<<Zarr as Backend>::Group, IoError> {
+        let group = open_group(self.inner.clone(), &canoincalize_path(name))?;
         Ok(ZarrGroup {
             group,
             store: self.clone(),
@@ -210,8 +210,8 @@ impl GroupOp<Zarr> for ZarrStore {
         })
     }
 
-    fn open_dataset(&self, name: &str) -> Result<<Zarr as Backend>::Dataset> {
-        let array = zarrs::array::Array::open(self.inner.clone(), &canoincalize_path(name))?;
+    fn open_dataset(&self, name: &str) -> Result<<Zarr as Backend>::Dataset, IoError> {
+        let array = open_array(self.inner.clone(), &canoincalize_path(name))?;
         let cache = zarrs::array::ArrayShardedReadableExtCache::new(&array);
         Ok(ZarrDataset {
             dataset: array,
@@ -273,8 +273,8 @@ impl GroupOp<Zarr> for ZarrGroup {
     }
 
     /// Open an existing group.
-    fn open_group(&self, name: &str) -> Result<<Zarr as Backend>::Group> {
-        let group = zarrs::group::Group::open(self.store.inner.clone(), &self.child_path(name)?)?;
+    fn open_group(&self, name: &str) -> Result<<Zarr as Backend>::Group, IoError> {
+        let group = open_group(self.store.inner.clone(), &self.child_path(name)?)?;
         Ok(ZarrGroup {
             group,
             store: self.store.clone(),
@@ -303,8 +303,8 @@ impl GroupOp<Zarr> for ZarrGroup {
         })
     }
 
-    fn open_dataset(&self, name: &str) -> Result<<Zarr as Backend>::Dataset> {
-        let array = zarrs::array::Array::open(self.store.inner.clone(), &self.child_path(name)?)?;
+    fn open_dataset(&self, name: &str) -> Result<<Zarr as Backend>::Dataset, IoError> {
+        let array = open_array(self.store.inner.clone(), &self.child_path(name)?)?;
         let cache = zarrs::array::ArrayShardedReadableExtCache::new(&array);
         Ok(ZarrDataset {
             dataset: array,
@@ -592,6 +592,26 @@ fn str_to_prefix(s: &str) -> Result<StorePrefix> {
         let s = s.trim_matches('/').to_string();
         Ok(StorePrefix::new((s + "/").as_str())?)
     }
+}
+
+fn open_group(
+    store: Arc<dyn ReadableWritableListableStorageTraits>,
+    path: &str,
+) -> Result<Group<dyn ReadableWritableListableStorageTraits>, IoError> {
+    Group::open(store, path).map_err(|e| match e {
+        zarrs::group::GroupCreateError::MissingMetadata => IoError::NotFound(path.to_owned()),
+        e => IoError::Other(e.into()),
+    })
+}
+
+fn open_array(
+    store: Arc<dyn ReadableWritableListableStorageTraits>,
+    path: &str,
+) -> Result<zarrs::array::Array<dyn ReadableWritableListableStorageTraits>, IoError> {
+    zarrs::array::Array::open(store, path).map_err(|e| match e {
+        zarrs::array::ArrayCreateError::MissingMetadata => IoError::NotFound(path.to_owned()),
+        e => IoError::Other(e.into()),
+    })
 }
 
 fn canoincalize_path(path: &str) -> Cow<'_, str> {

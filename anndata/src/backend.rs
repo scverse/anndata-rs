@@ -13,6 +13,40 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// The error of [`GroupOp::open_group`] and [`GroupOp::open_dataset`],
+/// telling a missing group or dataset apart from other failures.
+#[derive(Debug)]
+pub enum IoError {
+    /// There is no group or dataset with this name.
+    NotFound(String),
+    /// It could not be opened for another reason.
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for IoError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(name) => write!(f, "no group or dataset named {name:?}"),
+            Self::Other(e) => std::fmt::Display::fmt(e, f),
+        }
+    }
+}
+
+impl std::error::Error for IoError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotFound(_) => None,
+            Self::Other(e) => e.source(),
+        }
+    }
+}
+
+impl From<anyhow::Error> for IoError {
+    fn from(e: anyhow::Error) -> Self {
+        Self::Other(e)
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Compression {
     Gzip(u8),
@@ -96,7 +130,7 @@ pub trait Backend: 'static {
     const NAME: &'static str;
 
     /// Data store
-    type Store: StoreOp<Self> + GroupOp<Self> + Send + Sync;
+    type Store: StoreOp<Self> + GroupOp<Self> + Clone + Send + Sync;
 
     /// Groups work like directories and can contain groups or datasets.
     type Group: GroupOp<Self> + AttributeOp<Self> + Send + Sync;
@@ -157,8 +191,9 @@ pub trait GroupOp<B: Backend + ?Sized> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the group does not exist or cannot be opened.
-    fn open_group(&self, name: &str) -> Result<B::Group>;
+    /// Returns [`IoError::NotFound`] if the group does not exist,
+    /// or [`IoError::Other`] if it cannot be opened.
+    fn open_group(&self, name: &str) -> Result<B::Group, IoError>;
 
     /// Create an empty dataset holding an array value.
     ///
@@ -175,8 +210,9 @@ pub trait GroupOp<B: Backend + ?Sized> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the dataset does not exist or cannot be opened.
-    fn open_dataset(&self, name: &str) -> Result<B::Dataset>;
+    /// Returns [`IoError::NotFound`] if the dataset does not exist,
+    /// or [`IoError::Other`] if it cannot be opened.
+    fn open_dataset(&self, name: &str) -> Result<B::Dataset, IoError>;
 
     /// Delete a group or dataset.
     ///
@@ -501,22 +537,20 @@ impl<B: Backend> DataContainer<B> {
     ///
     /// # Errors
     ///
-    /// Returns an error if `name` does not exist in the group, or it can be opened neither as a dataset nor as a group.
-    pub fn open<G: GroupOp<B>>(group: &G, name: &str) -> Result<Self> {
-        if group.exists(name)? {
-            match group.open_dataset(name) {
-                Ok(gr) => Ok(DataContainer::Dataset(gr)),
-                Err(e1) => group
-                    .open_group(name)
-                    .map(DataContainer::Group)
-                    .map_err(|e2| {
-                        e2.context(e1).context(format!(
-                            "Error opening group or dataset named '{name}' in group"
-                        ))
-                    }),
-            }
-        } else {
-            bail!("No group or dataset named '{name}' in group");
+    /// Returns [`IoError::NotFound`] if `name` does not exist in the group,
+    /// or [`IoError::Other`] if it can be opened neither as a dataset nor as a group.
+    pub fn open<G: GroupOp<B>>(group: &G, name: &str) -> Result<Self, IoError> {
+        match group.open_dataset(name) {
+            Ok(d) => Ok(DataContainer::Dataset(d)),
+            Err(e1) => match group.open_group(name) {
+                Ok(g) => Ok(DataContainer::Group(g)),
+                Err(IoError::NotFound(_)) if matches!(e1, IoError::NotFound(_)) => {
+                    Err(IoError::NotFound(name.to_owned()))
+                }
+                Err(e2) => Err(IoError::Other(anyhow::Error::from(e2).context(e1).context(
+                    format!("Error opening group or dataset named '{name}' in group"),
+                ))),
+            },
         }
     }
 

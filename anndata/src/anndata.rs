@@ -2,11 +2,11 @@ mod dataset;
 pub(crate) mod elem_io;
 
 pub use dataset::{AnnDataSet, StackedAnnData};
-use elem_io::{new_mapping, open_layers, open_obsm, open_obsp, open_varm, open_varp};
+use elem_io::{open_df, open_mappings};
 
 use crate::{
     ArrayElemOp, AxisArraysOp, ElemCollectionOp,
-    backend::{Backend, DataContainer, GroupOp, StoreOp},
+    backend::{Backend, DataContainer, IoError, StoreOp},
     container::{
         ArrayElem, AxisArrays, DataFrameElem, Dim, ElemCollection, InnerDataFrameElem, Slot,
     },
@@ -142,64 +142,32 @@ impl<B: Backend> AnnData<B> {
         let n_vars = Dim::empty();
 
         // Read X
-        let x = if file.exists("X")? {
-            let x = ArrayElem::try_from(DataContainer::open(&file, "X")?)?;
-            let shape = x.inner()?.shape().clone();
-            ensure!(shape.ndim() >= 2, "X must have at least 2 dimensions");
-            n_obs.try_set(shape[0])?;
-            n_vars.try_set(shape[1])?;
-            x
-        } else {
-            Slot::none()
+        let x = match DataContainer::open(&file, "X") {
+            Ok(container) => {
+                let x = ArrayElem::try_from(container)?;
+                let shape = x.inner()?.shape().clone();
+                ensure!(shape.ndim() >= 2, "X must have at least 2 dimensions");
+                n_obs.try_set(shape[0])?;
+                n_vars.try_set(shape[1])?;
+                x
+            }
+            Err(IoError::NotFound(_)) => Slot::none(),
+            Err(e) => return Err(e.into()),
         };
 
         // Read obs
-        let obs = if file.exists("obs")? {
-            let obs = DataFrameElem::try_from(DataContainer::open(&file, "obs")?)?;
-            n_obs.try_set(obs.inner()?.height())?;
-            obs
-        } else {
-            Slot::none()
-        };
+        let obs = open_df(&file, "obs")?;
+        if let Some(obs) = obs.lock().as_ref() {
+            n_obs.try_set(obs.height())?;
+        }
 
         // Read var
-        let var = if file.exists("var")? {
-            let var = DataFrameElem::try_from(DataContainer::open(&file, "var")?)?;
-            n_vars.try_set(var.inner()?.height())?;
-            var
-        } else {
-            Slot::none()
-        };
+        let var = open_df(&file, "var")?;
+        if let Some(var) = var.lock().as_ref() {
+            n_vars.try_set(var.height())?;
+        }
 
-        let obsm = match file.open_group("obsm").or(new_mapping(&file, "obsm")) {
-            Ok(group) => open_obsm(group, Some(&n_obs))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let obsp = match file.open_group("obsp").or(new_mapping(&file, "obsp")) {
-            Ok(group) => open_obsp(group, Some(&n_obs))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let varm = match file.open_group("varm").or(new_mapping(&file, "varm")) {
-            Ok(group) => open_varm(group, Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let varp = match file.open_group("varp").or(new_mapping(&file, "varp")) {
-            Ok(group) => open_varp(group, Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let uns = match file.open_group("uns").or(new_mapping(&file, "uns")) {
-            Ok(group) => ElemCollection::new(group)?,
-            _ => ElemCollection::empty(),
-        };
-
-        let layers = match file.open_group("layers").or(new_mapping(&file, "layers")) {
-            Ok(group) => open_layers(group, Some(&n_obs), Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
+        let (obsm, obsp, varm, varp, uns, layers) = open_mappings(&file, &n_obs, &n_vars)?;
 
         Ok(Self {
             file,
@@ -226,16 +194,17 @@ impl<B: Backend> AnnData<B> {
         let file = B::new(filename)?;
         let n_obs = Dim::empty();
         let n_vars = Dim::empty();
+        let (obsm, obsp, varm, varp, uns, layers) = open_mappings(&file, &n_obs, &n_vars)?;
         Ok(Self {
             x: Slot::none(),
             obs: Slot::none(),
             var: Slot::none(),
-            obsm: open_obsm(new_mapping(&file, "obsm")?, Some(&n_obs))?,
-            obsp: open_obsp(new_mapping(&file, "obsp")?, Some(&n_obs))?,
-            varm: open_varm(new_mapping(&file, "varm")?, Some(&n_vars))?,
-            varp: open_varp(new_mapping(&file, "varp")?, Some(&n_vars))?,
-            uns: ElemCollection::new(new_mapping(&file, "uns")?)?,
-            layers: open_layers(new_mapping(&file, "layers")?, Some(&n_obs), Some(&n_vars))?,
+            obsm,
+            obsp,
+            varm,
+            varp,
+            uns,
+            layers,
             file,
             n_obs,
             n_vars,
@@ -406,7 +375,6 @@ impl<B: Backend> AnnData<B> {
         macro_rules! close {
             ($($name:ident),*) => {
                 $(
-                self.$name.lock().as_ref().map(|x| x.values().for_each(|x| x.drop()));
                 self.$name.drop();
                 )*
             };
@@ -414,7 +382,7 @@ impl<B: Backend> AnnData<B> {
         self.x.drop();
         self.obs.drop();
         self.var.drop();
-        close!(obsm, obsp, varm, varp, uns);
+        close!(obsm, obsp, varm, varp, uns, layers);
         self.file.close()
     }
 
