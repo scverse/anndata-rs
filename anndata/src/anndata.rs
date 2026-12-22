@@ -2,7 +2,7 @@ mod dataset;
 pub(crate) mod elem_io;
 
 pub use dataset::{AnnDataSet, StackedAnnData};
-use elem_io::{new_mapping, open_layers, open_obsm, open_obsp, open_varm, open_varp};
+use elem_io::open_mappings;
 
 use crate::{
     ArrayElemOp, AxisArraysOp, ElemCollectionOp,
@@ -171,35 +171,7 @@ impl<B: Backend> AnnData<B> {
             Slot::none()
         };
 
-        let obsm = match file.open_group("obsm").or(new_mapping(&file, "obsm")) {
-            Ok(group) => open_obsm(group, Some(&n_obs))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let obsp = match file.open_group("obsp").or(new_mapping(&file, "obsp")) {
-            Ok(group) => open_obsp(group, Some(&n_obs))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let varm = match file.open_group("varm").or(new_mapping(&file, "varm")) {
-            Ok(group) => open_varm(group, Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let varp = match file.open_group("varp").or(new_mapping(&file, "varp")) {
-            Ok(group) => open_varp(group, Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
-
-        let uns = match file.open_group("uns").or(new_mapping(&file, "uns")) {
-            Ok(group) => ElemCollection::new(group)?,
-            _ => ElemCollection::empty(),
-        };
-
-        let layers = match file.open_group("layers").or(new_mapping(&file, "layers")) {
-            Ok(group) => open_layers(group, Some(&n_obs), Some(&n_vars))?,
-            _ => AxisArrays::empty(),
-        };
+        let (obsm, obsp, varm, varp, uns, layers) = open_mappings(&file, &n_obs, &n_vars)?;
 
         Ok(Self {
             file,
@@ -226,16 +198,17 @@ impl<B: Backend> AnnData<B> {
         let file = B::new(filename)?;
         let n_obs = Dim::empty();
         let n_vars = Dim::empty();
+        let (obsm, obsp, varm, varp, uns, layers) = open_mappings(&file, &n_obs, &n_vars)?;
         Ok(Self {
             x: Slot::none(),
             obs: Slot::none(),
             var: Slot::none(),
-            obsm: open_obsm(new_mapping(&file, "obsm")?, Some(&n_obs))?,
-            obsp: open_obsp(new_mapping(&file, "obsp")?, Some(&n_obs))?,
-            varm: open_varm(new_mapping(&file, "varm")?, Some(&n_vars))?,
-            varp: open_varp(new_mapping(&file, "varp")?, Some(&n_vars))?,
-            uns: ElemCollection::new(new_mapping(&file, "uns")?)?,
-            layers: open_layers(new_mapping(&file, "layers")?, Some(&n_obs), Some(&n_vars))?,
+            obsm,
+            obsp,
+            varm,
+            varp,
+            uns,
+            layers,
             file,
             n_obs,
             n_vars,
@@ -406,7 +379,6 @@ impl<B: Backend> AnnData<B> {
         macro_rules! close {
             ($($name:ident),*) => {
                 $(
-                self.$name.lock().as_ref().map(|x| x.values().for_each(|x| x.drop()));
                 self.$name.drop();
                 )*
             };

@@ -526,27 +526,27 @@ impl<B: Backend> AnnDataSetTrait for Slot<anndata::AnnDataSet<B>> {
     fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         let inner = self.inner()?;
         let uns = inner.get_anno().uns()?;
-        Ok((!uns.is_none()).then(|| uns.clone().into()))
+        Ok(Some(uns.clone().into()))
     }
     fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.inner()?;
         let obsm = inner.get_anno().obsm()?;
-        Ok((!obsm.is_none()).then(|| obsm.clone().into()))
+        Ok(Some(obsm.clone().into()))
     }
     fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.inner()?;
         let obsp = inner.get_anno().obsp()?;
-        Ok((!obsp.is_none()).then(|| obsp.clone().into()))
+        Ok(Some(obsp.clone().into()))
     }
     fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.inner()?;
         let varm = inner.get_anno().varm()?;
-        Ok((!varm.is_none()).then(|| varm.clone().into()))
+        Ok(Some(varm.clone().into()))
     }
     fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.inner()?;
         let varp = inner.get_anno().varp()?;
-        Ok((!varp.is_none()).then(|| varp.clone().into()))
+        Ok(Some(varp.clone().into()))
     }
 
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()> {

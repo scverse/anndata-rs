@@ -37,8 +37,25 @@ pub fn test_basic<B: Backend>() {
                 .unwrap()
                 .is_csc()
         );
+        // A deleted collection is created again on the next add
+        ann1.del_obsm().unwrap();
+        ann1.obsm().unwrap().add("csc", &csc).unwrap();
+        assert_eq!(ann1.obsm().unwrap().keys().unwrap(), ["csc"]);
 
         let ann2 = AnnData::<B>::new(dir.join("test2")).unwrap();
+        ann2.close().unwrap();
+        // A file without `uns` reads it as empty. Adding creates it, or reports the write error
+        // in a read-only file (Zarr has no read-only mode).
+        let ann2 = AnnData::<B>::open(B::open(dir.join("test2")).unwrap()).unwrap();
+        assert_eq!(ann2.uns().unwrap().keys().unwrap(), [] as [String; 0]);
+        let added = ann2.uns().unwrap().add("a", 1);
+        if B::NAME == "hdf5" {
+            let err = added.unwrap_err();
+            assert!(!err.to_string().contains("empty slot"), "{err:?}");
+        } else {
+            added.unwrap();
+            assert_eq!(ann2.uns().unwrap().keys().unwrap(), ["a"]);
+        }
         AnnDataSet::<B>::new(
             [("ann1", ann1), ("ann2", ann2)],
             dir.join("dataset"),

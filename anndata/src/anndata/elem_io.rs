@@ -1,15 +1,19 @@
 use crate::{
-    DataFrameElem,
+    DataFrameElem, ElemCollection,
     backend::{Backend, DataContainer, GroupOp},
-    container::{Axis, AxisArrays, Dim, Slot, collection::IndexedAxis},
+    container::{
+        Axis, AxisArrays, Dim, Slot,
+        collection::{IndexedAxis, LazyCollection},
+    },
     data::MAPPING_ENCODING,
 };
 
 use anyhow::Result;
+use std::sync::Arc;
 
 pub(crate) fn open_df<B: Backend>(root: &B::Store, name: &str) -> Result<DataFrameElem<B>> {
     let df = if root.exists(name)? {
-        DataFrameElem::try_from(DataContainer::open(root, "obs")?)?
+        DataFrameElem::try_from(DataContainer::open(root, name)?)?
     } else {
         Slot::none()
     };
@@ -56,4 +60,48 @@ pub(crate) fn new_mapping<G: GroupOp<B>, B: Backend>(store: &G, name: &str) -> R
     let mut g = store.new_group(name)?;
     MAPPING_ENCODING.save(&mut g)?;
     Ok(g)
+}
+
+/// Open the mapping `name` if it exists, else leave it empty without writing (so read-only files work).
+/// Either way, it creates the group again on the first write.
+pub(crate) fn open_mapping<B: Backend, T: LazyCollection>(
+    file: &B::Store,
+    name: &'static str,
+    open: impl Fn(B::Group) -> Result<T> + Send + Sync + 'static,
+) -> Result<T> {
+    let collection = if file.exists(name)? {
+        open(file.open_group(name)?)?
+    } else {
+        T::empty()
+    };
+    let file = file.clone();
+    Ok(collection.with_init(Arc::new(move || open(new_mapping(&file, name)?))))
+}
+
+type Mappings<B> = (
+    AxisArrays<B>,
+    AxisArrays<B>,
+    AxisArrays<B>,
+    AxisArrays<B>,
+    ElemCollection<B>,
+    AxisArrays<B>,
+);
+
+/// Open `obsm`, `obsp`, `varm`, `varp`, `uns` and `layers` with [`open_mapping`].
+pub(crate) fn open_mappings<B: Backend>(
+    file: &B::Store,
+    n_obs: &Dim,
+    n_vars: &Dim,
+) -> Result<Mappings<B>> {
+    let (o, v) = (n_obs.clone(), n_vars.clone());
+    let obsm = open_mapping::<B, _>(file, "obsm", move |g| open_obsm(g, Some(&o)))?;
+    let o = n_obs.clone();
+    let obsp = open_mapping::<B, _>(file, "obsp", move |g| open_obsp(g, Some(&o)))?;
+    let varm = open_mapping::<B, _>(file, "varm", move |g| open_varm(g, Some(&v)))?;
+    let v = n_vars.clone();
+    let varp = open_mapping::<B, _>(file, "varp", move |g| open_varp(g, Some(&v)))?;
+    let uns = open_mapping::<B, _>(file, "uns", ElemCollection::new)?;
+    let (o, v) = (n_obs.clone(), n_vars.clone());
+    let layers = open_mapping::<B, _>(file, "layers", move |g| open_layers(g, Some(&o), Some(&v)))?;
+    Ok((obsm, obsp, varm, varp, uns, layers))
 }

@@ -3,7 +3,6 @@ use std::{collections::HashMap, path::Path};
 use crate::{
     AnnData, AnnDataSet, ArrayElem, AxisArrays, Backend, Elem, ElemCollection, StackedArrayElem,
     StackedAxisArrays,
-    anndata::elem_io::{new_mapping, open_layers, open_obsm, open_obsp, open_varm, open_varp},
     backend::DataType,
     container::{ChunkedArrayElem, InnerDataFrameElem, StackedChunkedArrayElem},
     data::*,
@@ -858,62 +857,21 @@ impl<B: Backend> AnnDataOp for AnnData<B> {
     }
 
     fn uns(&self) -> Result<Self::ElemCollectionRef<'_>> {
-        if self.uns.is_none() {
-            let elems = new_mapping(&self.file, "uns").and_then(ElemCollection::new);
-            if let Ok(uns) = elems {
-                self.uns.swap(&uns);
-            }
-        }
         Ok(&self.uns)
     }
     fn obsm(&self) -> Result<Self::AxisArraysRef<'_>> {
-        if self.obsm.is_none() {
-            let arrays =
-                new_mapping(&self.file, "obsm").and_then(|g| open_obsm(g, Some(&self.n_obs)));
-            if let Ok(obsm) = arrays {
-                self.obsm.swap(&obsm);
-            }
-        }
         Ok(&self.obsm)
     }
     fn obsp(&self) -> Result<Self::AxisArraysRef<'_>> {
-        if self.obsp.is_none() {
-            let arrays =
-                new_mapping(&self.file, "obsp").and_then(|g| open_obsp(g, Some(&self.n_obs)));
-            if let Ok(obsp) = arrays {
-                self.obsp.swap(&obsp);
-            }
-        }
         Ok(&self.obsp)
     }
     fn varm(&self) -> Result<Self::AxisArraysRef<'_>> {
-        if self.varm.is_none() {
-            let arrays =
-                new_mapping(&self.file, "varm").and_then(|g| open_varm(g, Some(&self.n_vars)));
-            if let Ok(varm) = arrays {
-                self.varm.swap(&varm);
-            }
-        }
         Ok(&self.varm)
     }
     fn varp(&self) -> Result<Self::AxisArraysRef<'_>> {
-        if self.varp.is_none() {
-            let arrays =
-                new_mapping(&self.file, "varp").and_then(|g| open_varp(g, Some(&self.n_vars)));
-            if let Ok(varp) = arrays {
-                self.varp.swap(&varp);
-            }
-        }
         Ok(&self.varp)
     }
     fn layers(&self) -> Result<Self::AxisArraysRef<'_>> {
-        if self.layers.is_none() {
-            let arrays = new_mapping(&self.file, "layers")
-                .and_then(|g| open_layers(g, Some(&self.n_obs), Some(&self.n_vars)));
-            if let Ok(layers) = arrays {
-                self.layers.swap(&layers);
-            }
-        }
         Ok(&self.layers)
     }
 
@@ -1217,11 +1175,14 @@ impl<B: Backend> ElemCollectionOp for &ElemCollection<B> {
     }
 
     fn add<D: Into<Data>>(&self, key: &str, data: D) -> Result<()> {
-        self.inner()?.add_data(key, data.into())
+        self.inner_or_init()?.add_data(key, data.into())
     }
 
     fn remove(&self, key: &str) -> Result<()> {
-        self.inner()?.remove_data(key)
+        match self.lock().as_mut() {
+            Some(x) => x.remove_data(key),
+            None => Ok(()),
+        }
     }
 
     fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
@@ -1435,7 +1396,7 @@ impl<B: Backend> AxisArraysOp for &AxisArrays<B> {
     }
 
     fn add<D: Into<ArrayData>>(&self, key: &str, data: D) -> Result<()> {
-        self.inner()?.add_data(key, data)
+        self.inner_or_init()?.add_data(key, data)
     }
 
     fn add_iter<I, D>(&self, key: &str, data: I) -> Result<()>
@@ -1443,11 +1404,14 @@ impl<B: Backend> AxisArraysOp for &AxisArrays<B> {
         I: Iterator<Item = D>,
         D: ArrayChunk,
     {
-        self.inner()?.add_data_from_iter(key, data)
+        self.inner_or_init()?.add_data_from_iter(key, data)
     }
 
     fn remove(&self, key: &str) -> Result<()> {
-        self.inner()?.remove_data(key)
+        match self.lock().as_mut() {
+            Some(x) => x.remove_data(key),
+            None => Ok(()),
+        }
     }
 }
 

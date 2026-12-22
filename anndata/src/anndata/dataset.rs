@@ -6,8 +6,8 @@ use crate::{
     },
     backend::{Backend, DataContainer, GroupOp, StoreOp},
     container::{
-        Axis, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem, StackedAxisArrays,
-        StackedDataFrame,
+        Axis, AxisArrays, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem,
+        StackedAxisArrays, StackedDataFrame,
     },
     data::*,
     traits::{AnnDataOp, ElemCollectionOp},
@@ -464,7 +464,10 @@ impl<B: Backend> StackedAnnData<B> {
             xs.push(x);
 
             obs.push(open_df(file, "obs")?);
-            obsm.push(open_obsm(file.open_group("obsm")?, None)?);
+            obsm.push(match file.open_group("obsm") {
+                Ok(group) => open_obsm(group, None)?,
+                Err(_) => AxisArrays::empty(),
+            });
         }
         Ok(Self {
             files,

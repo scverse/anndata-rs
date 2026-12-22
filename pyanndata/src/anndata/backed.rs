@@ -756,33 +756,33 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
     fn get_uns(&self) -> Result<Option<PyElemCollection>> {
         let inner = self.adata.inner()?;
         let uns = inner.uns()?;
-        Ok((!uns.is_none()).then(|| uns.clone().into()))
+        Ok(Some(uns.clone().into()))
     }
     fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.adata.inner()?;
         let obsm = inner.obsm()?;
-        Ok((!obsm.is_none()).then(|| obsm.clone().into()))
+        Ok(Some(obsm.clone().into()))
     }
     fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.adata.inner()?;
         let obsp = inner.obsp()?;
-        Ok((!obsp.is_none()).then(|| obsp.clone().into()))
+        Ok(Some(obsp.clone().into()))
     }
     fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.adata.inner()?;
         let varm = inner.varm()?;
-        Ok((!varm.is_none()).then(|| varm.clone().into()))
+        Ok(Some(varm.clone().into()))
     }
     fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.adata.inner()?;
         let varp = inner.varp()?;
-        Ok((!varp.is_none()).then(|| varp.clone().into()))
+        Ok(Some(varp.clone().into()))
     }
 
     fn get_layers(&self) -> Result<Option<PyAxisArrays>> {
         let inner = self.adata.inner()?;
         let layers = inner.layers()?;
-        Ok((!layers.is_none()).then(|| layers.clone().into()))
+        Ok(Some(layers.clone().into()))
     }
 
     fn set_x(&self, data: Option<PyArrayData>) -> Result<()> {

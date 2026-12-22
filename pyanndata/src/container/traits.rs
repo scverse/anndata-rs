@@ -6,8 +6,8 @@ use anndata::backend::DataType;
 use anndata::container::{ChunkedArrayElem, StackedChunkedArrayElem};
 use anndata::data::SelectInfoElem;
 use anndata::{
-    ArrayData, ArrayElem, AxisArrays, Backend, DataFrameElem, Elem, ElemCollection,
-    StackedArrayElem, StackedAxisArrays, StackedDataFrame,
+    ArrayData, ArrayElem, AxisArrays, AxisArraysOp, Backend, Data, DataFrameElem, Elem,
+    ElemCollection, ElemCollectionOp, StackedArrayElem, StackedAxisArrays, StackedDataFrame,
 };
 use anyhow::{Context, Result, bail};
 use polars::series::Series;
@@ -244,17 +244,15 @@ pub trait AxisArrayTrait: Send + Sync {
 
 impl<B: Backend + 'static> AxisArrayTrait for AxisArrays<B> {
     fn keys(&self) -> Result<Vec<String>> {
-        Ok(self.inner()?.keys().cloned().collect())
+        AxisArraysOp::keys(&self)
     }
 
     fn contains(&self, key: &str) -> Result<bool> {
-        Ok(self.inner()?.contains_key(key))
+        Ok(AxisArraysOp::get(&self, key)?.is_some())
     }
 
     fn get(&self, key: &str) -> Result<PyArrayData> {
-        Ok(self
-            .inner()?
-            .get(key)
+        Ok(AxisArraysOp::get(&self, key)?
             .context(format!("No such key: {key}"))?
             .inner()?
             .data()?
@@ -262,16 +260,13 @@ impl<B: Backend + 'static> AxisArrayTrait for AxisArrays<B> {
     }
 
     fn el(&self, key: &str) -> Result<PyArrayElem> {
-        Ok(self
-            .inner()?
-            .get(key)
+        Ok(AxisArraysOp::get(&self, key)?
             .context(format!("No such key: {key}"))?
-            .clone()
             .into())
     }
 
     fn set(&self, key: &str, data: PyArrayData) -> Result<()> {
-        self.inner()?.add_data::<ArrayData>(key, data.into())
+        (&self).add::<ArrayData>(key, data.into())
     }
 
     fn show(&self) -> String {
@@ -326,17 +321,15 @@ pub trait ElemCollectionTrait: Send + Sync {
 
 impl<B: Backend + 'static> ElemCollectionTrait for ElemCollection<B> {
     fn keys(&self) -> Result<Vec<String>> {
-        Ok(self.inner()?.keys().cloned().collect())
+        ElemCollectionOp::keys(&self)
     }
 
     fn contains(&self, key: &str) -> Result<bool> {
-        Ok(self.inner()?.contains_key(key))
+        Ok(ElemCollectionOp::get(&self, key)?.is_some())
     }
 
     fn get(&self, key: &str) -> Result<PyData> {
-        Ok(self
-            .inner()?
-            .get(key)
+        Ok(ElemCollectionOp::get(&self, key)?
             .context(format!("No such key: {key}"))?
             .inner()?
             .data()?
@@ -344,16 +337,13 @@ impl<B: Backend + 'static> ElemCollectionTrait for ElemCollection<B> {
     }
 
     fn el(&self, key: &str) -> Result<PyElem> {
-        Ok(self
-            .inner()?
-            .get(key)
+        Ok(ElemCollectionOp::get(&self, key)?
             .context(format!("No such key: {key}"))?
-            .clone()
             .into())
     }
 
     fn set(&self, key: &str, data: PyData) -> Result<()> {
-        self.inner()?.add_data(key, data.into())
+        (&self).add::<Data>(key, data.into())
     }
 
     fn show(&self) -> String {

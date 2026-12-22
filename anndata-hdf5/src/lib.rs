@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 pub struct H5;
 
+#[derive(Clone)]
 pub struct H5File(File);
 
 impl Deref for H5File {

@@ -96,7 +96,7 @@ pub trait Backend: 'static {
     const NAME: &'static str;
 
     /// Data store
-    type Store: StoreOp<Self> + GroupOp<Self> + Send + Sync;
+    type Store: StoreOp<Self> + GroupOp<Self> + Clone + Send + Sync;
 
     /// Groups work like directories and can contain groups or datasets.
     type Group: GroupOp<Self> + AttributeOp<Self> + Send + Sync;
