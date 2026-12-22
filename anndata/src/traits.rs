@@ -1179,10 +1179,10 @@ impl<B: Backend> ElemCollectionOp for &ElemCollection<B> {
     }
 
     fn remove(&self, key: &str) -> Result<()> {
-        match self.lock().as_mut() {
-            Some(x) => x.remove_data(key),
-            None => Ok(()),
+        if let Some(x) = self.lock().as_mut() {
+            x.remove_data(key)?;
         }
+        Ok(())
     }
 
     fn get(&self, key: &str) -> Result<Option<Self::Elem>> {
@@ -1408,10 +1408,10 @@ impl<B: Backend> AxisArraysOp for &AxisArrays<B> {
     }
 
     fn remove(&self, key: &str) -> Result<()> {
-        match self.lock().as_mut() {
-            Some(x) => x.remove_data(key),
-            None => Ok(()),
+        if let Some(x) = self.lock().as_mut() {
+            x.remove_data(key)?;
         }
+        Ok(())
     }
 }
 
