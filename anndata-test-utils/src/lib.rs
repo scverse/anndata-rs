@@ -37,8 +37,10 @@ pub fn test_basic<B: Backend>() {
                 .unwrap()
                 .is_csc()
         );
-        // A deleted collection is created again on the next add
+        // A deleted collection drops its elements, and is created again on the next add
+        let elem = ann1.obsm().unwrap().get("csc").unwrap().unwrap();
         ann1.del_obsm().unwrap();
+        assert!(elem.is_none());
         ann1.obsm().unwrap().add("csc", &csc).unwrap();
         assert_eq!(ann1.obsm().unwrap().keys().unwrap(), ["csc"]);
 
@@ -56,6 +58,18 @@ pub fn test_basic<B: Backend>() {
             added.unwrap();
             assert_eq!(ann2.uns().unwrap().keys().unwrap(), ["a"]);
         }
+
+        // A collection held past `close` does not write to the file
+        let ann3 = AnnData::<B>::new(dir.join("test3")).unwrap();
+        let layers = ann3.layers().unwrap().clone();
+        ann3.close().unwrap();
+        assert!((&layers).add("csc", &csc).is_err());
+        assert!(
+            !B::open(dir.join("test3"))
+                .unwrap()
+                .exists("layers")
+                .unwrap()
+        );
         AnnDataSet::<B>::new(
             [("ann1", ann1), ("ann2", ann2)],
             dir.join("dataset"),

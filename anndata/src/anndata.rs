@@ -2,11 +2,11 @@ mod dataset;
 pub(crate) mod elem_io;
 
 pub use dataset::{AnnDataSet, StackedAnnData};
-use elem_io::open_mappings;
+use elem_io::{open_df, open_mappings};
 
 use crate::{
     ArrayElemOp, AxisArraysOp, ElemCollectionOp,
-    backend::{Backend, DataContainer, GroupOp, StoreOp},
+    backend::{Backend, DataContainer, IoError, StoreOp},
     container::{
         ArrayElem, AxisArrays, DataFrameElem, Dim, ElemCollection, InnerDataFrameElem, Slot,
     },
@@ -142,34 +142,30 @@ impl<B: Backend> AnnData<B> {
         let n_vars = Dim::empty();
 
         // Read X
-        let x = if file.exists("X")? {
-            let x = ArrayElem::try_from(DataContainer::open(&file, "X")?)?;
-            let shape = x.inner()?.shape().clone();
-            ensure!(shape.ndim() >= 2, "X must have at least 2 dimensions");
-            n_obs.try_set(shape[0])?;
-            n_vars.try_set(shape[1])?;
-            x
-        } else {
-            Slot::none()
+        let x = match DataContainer::open(&file, "X") {
+            Ok(container) => {
+                let x = ArrayElem::try_from(container)?;
+                let shape = x.inner()?.shape().clone();
+                ensure!(shape.ndim() >= 2, "X must have at least 2 dimensions");
+                n_obs.try_set(shape[0])?;
+                n_vars.try_set(shape[1])?;
+                x
+            }
+            Err(IoError::NotFound(_)) => Slot::none(),
+            Err(e) => return Err(e.into()),
         };
 
         // Read obs
-        let obs = if file.exists("obs")? {
-            let obs = DataFrameElem::try_from(DataContainer::open(&file, "obs")?)?;
-            n_obs.try_set(obs.inner()?.height())?;
-            obs
-        } else {
-            Slot::none()
-        };
+        let obs = open_df(&file, "obs")?;
+        if let Some(obs) = obs.lock().as_ref() {
+            n_obs.try_set(obs.height())?;
+        }
 
         // Read var
-        let var = if file.exists("var")? {
-            let var = DataFrameElem::try_from(DataContainer::open(&file, "var")?)?;
-            n_vars.try_set(var.inner()?.height())?;
-            var
-        } else {
-            Slot::none()
-        };
+        let var = open_df(&file, "var")?;
+        if let Some(var) = var.lock().as_ref() {
+            n_vars.try_set(var.height())?;
+        }
 
         let (obsm, obsp, varm, varp, uns, layers) = open_mappings(&file, &n_obs, &n_vars)?;
 
@@ -386,7 +382,7 @@ impl<B: Backend> AnnData<B> {
         self.x.drop();
         self.obs.drop();
         self.var.drop();
-        close!(obsm, obsp, varm, varp, uns);
+        close!(obsm, obsp, varm, varp, uns, layers);
         self.file.close()
     }
 

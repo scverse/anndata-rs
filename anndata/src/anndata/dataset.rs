@@ -4,7 +4,7 @@ use crate::{
         AnnData,
         elem_io::{open_df, open_obsm},
     },
-    backend::{Backend, DataContainer, GroupOp, StoreOp},
+    backend::{Backend, DataContainer, GroupOp, IoError, StoreOp},
     container::{
         Axis, AxisArrays, Dim, ElemCollection, InnerDataFrameElem, Slot, StackedArrayElem,
         StackedAxisArrays, StackedDataFrame,
@@ -456,17 +456,18 @@ impl<B: Backend> StackedAnnData<B> {
         let mut obs = Vec::new();
         let mut obsm = Vec::new();
         for file in &files {
-            let x = if file.exists("X")? {
-                ArrayElem::try_from(DataContainer::open(file, "X")?)?
-            } else {
-                Slot::none()
+            let x = match DataContainer::open(file, "X") {
+                Ok(container) => ArrayElem::try_from(container)?,
+                Err(IoError::NotFound(_)) => Slot::none(),
+                Err(e) => return Err(e.into()),
             };
             xs.push(x);
 
             obs.push(open_df(file, "obs")?);
             obsm.push(match file.open_group("obsm") {
                 Ok(group) => open_obsm(group, None)?,
-                Err(_) => AxisArrays::empty(),
+                Err(IoError::NotFound(_)) => AxisArrays::empty(),
+                Err(e) => return Err(e.into()),
             });
         }
         Ok(Self {

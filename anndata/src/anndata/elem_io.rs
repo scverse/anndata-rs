@@ -1,9 +1,8 @@
 use crate::{
     DataFrameElem, ElemCollection,
-    backend::{Backend, DataContainer, GroupOp},
+    backend::{Backend, DataContainer, GroupOp, IoError},
     container::{
-        Axis, AxisArrays, Dim, Slot,
-        collection::{IndexedAxis, LazyCollection},
+        Axis, AxisArrays, Collection, Dim, InnerCollection, Slot, collection::IndexedAxis,
     },
     data::MAPPING_ENCODING,
 };
@@ -12,12 +11,11 @@ use anyhow::Result;
 use std::sync::Arc;
 
 pub(crate) fn open_df<B: Backend>(root: &B::Store, name: &str) -> Result<DataFrameElem<B>> {
-    let df = if root.exists(name)? {
-        DataFrameElem::try_from(DataContainer::open(root, name)?)?
-    } else {
-        Slot::none()
-    };
-    Ok(df)
+    match DataContainer::open(root, name) {
+        Ok(container) => DataFrameElem::try_from(container),
+        Err(IoError::NotFound(_)) => Ok(Slot::none()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 // Helper function to create a new observation matrix (obsm)
@@ -64,15 +62,15 @@ pub(crate) fn new_mapping<G: GroupOp<B>, B: Backend>(store: &G, name: &str) -> R
 
 /// Open the mapping `name` if it exists, else leave it empty without writing (so read-only files work).
 /// Either way, it creates the group again on the first write.
-pub(crate) fn open_mapping<B: Backend, T: LazyCollection>(
+pub(crate) fn open_mapping<B: Backend, T: InnerCollection + 'static>(
     file: &B::Store,
     name: &'static str,
-    open: impl Fn(B::Group) -> Result<T> + Send + Sync + 'static,
-) -> Result<T> {
-    let collection = if file.exists(name)? {
-        open(file.open_group(name)?)?
-    } else {
-        T::empty()
+    open: impl Fn(B::Group) -> Result<Collection<T>> + Send + Sync + 'static,
+) -> Result<Collection<T>> {
+    let collection = match file.open_group(name) {
+        Ok(group) => open(group)?,
+        Err(IoError::NotFound(_)) => Collection::empty(),
+        Err(e) => return Err(e.into()),
     };
     let file = file.clone();
     Ok(collection.with_init(Arc::new(move || open(new_mapping(&file, name)?))))

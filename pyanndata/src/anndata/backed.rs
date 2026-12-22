@@ -307,7 +307,7 @@ impl AnnData {
     /// -------
     /// PyElemCollection
     #[getter(uns)]
-    pub fn get_uns(&self) -> Result<Option<PyElemCollection>> {
+    pub fn get_uns(&self) -> Result<PyElemCollection> {
         self.0.get_uns()
     }
     #[setter(uns)]
@@ -316,7 +316,7 @@ impl AnnData {
     }
 
     #[getter(obsm)]
-    pub fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_obsm(&self) -> Result<PyAxisArrays> {
         self.0.get_obsm()
     }
     #[setter(obsm)]
@@ -325,7 +325,7 @@ impl AnnData {
     }
 
     #[getter(obsp)]
-    pub fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_obsp(&self) -> Result<PyAxisArrays> {
         self.0.get_obsp()
     }
     #[setter(obsp)]
@@ -334,7 +334,7 @@ impl AnnData {
     }
 
     #[getter(varm)]
-    pub fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_varm(&self) -> Result<PyAxisArrays> {
         self.0.get_varm()
     }
     #[setter(varm)]
@@ -343,7 +343,7 @@ impl AnnData {
     }
 
     #[getter(varp)]
-    pub fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_varp(&self) -> Result<PyAxisArrays> {
         self.0.get_varp()
     }
     #[setter(varp)]
@@ -352,7 +352,7 @@ impl AnnData {
     }
 
     #[getter(layers)]
-    pub fn get_layers(&self) -> Result<Option<PyAxisArrays>> {
+    pub fn get_layers(&self) -> Result<PyAxisArrays> {
         self.0.get_layers()
     }
     #[setter(layers)]
@@ -616,12 +616,12 @@ trait AnnDataTrait: Send + Sync + Downcast {
     fn take_x(&self) -> Result<Option<PyArrayData>>;
     fn get_obs(&self) -> Result<Option<PyDataFrameElem>>;
     fn get_var(&self) -> Result<Option<PyDataFrameElem>>;
-    fn get_uns(&self) -> Result<Option<PyElemCollection>>;
-    fn get_obsm(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_obsp(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_varm(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_varp(&self) -> Result<Option<PyAxisArrays>>;
-    fn get_layers(&self) -> Result<Option<PyAxisArrays>>;
+    fn get_uns(&self) -> Result<PyElemCollection>;
+    fn get_obsm(&self) -> Result<PyAxisArrays>;
+    fn get_obsp(&self) -> Result<PyAxisArrays>;
+    fn get_varm(&self) -> Result<PyAxisArrays>;
+    fn get_varp(&self) -> Result<PyAxisArrays>;
+    fn get_layers(&self) -> Result<PyAxisArrays>;
 
     fn set_x(&self, data: Option<PyArrayData>) -> Result<()>;
     fn set_obs(&self, obs: Option<Bound<'_, PyAny>>) -> Result<()>;
@@ -753,23 +753,23 @@ impl<B: Backend> AnnDataTrait for InnerAnnData<B> {
         let var = inner.get_var();
         Ok((!var.is_none()).then(|| var.clone().into()))
     }
-    fn get_uns(&self) -> Result<Option<PyElemCollection>> {
-        Ok(Some(self.adata.inner()?.uns()?.clone().into()))
+    fn get_uns(&self) -> Result<PyElemCollection> {
+        Ok(self.adata.inner()?.uns()?.clone().into())
     }
-    fn get_obsm(&self) -> Result<Option<PyAxisArrays>> {
-        Ok(Some(self.adata.inner()?.obsm()?.clone().into()))
+    fn get_obsm(&self) -> Result<PyAxisArrays> {
+        Ok(self.adata.inner()?.obsm()?.clone().into())
     }
-    fn get_obsp(&self) -> Result<Option<PyAxisArrays>> {
-        Ok(Some(self.adata.inner()?.obsp()?.clone().into()))
+    fn get_obsp(&self) -> Result<PyAxisArrays> {
+        Ok(self.adata.inner()?.obsp()?.clone().into())
     }
-    fn get_varm(&self) -> Result<Option<PyAxisArrays>> {
-        Ok(Some(self.adata.inner()?.varm()?.clone().into()))
+    fn get_varm(&self) -> Result<PyAxisArrays> {
+        Ok(self.adata.inner()?.varm()?.clone().into())
     }
-    fn get_varp(&self) -> Result<Option<PyAxisArrays>> {
-        Ok(Some(self.adata.inner()?.varp()?.clone().into()))
+    fn get_varp(&self) -> Result<PyAxisArrays> {
+        Ok(self.adata.inner()?.varp()?.clone().into())
     }
-    fn get_layers(&self) -> Result<Option<PyAxisArrays>> {
-        Ok(Some(self.adata.inner()?.layers()?.clone().into()))
+    fn get_layers(&self) -> Result<PyAxisArrays> {
+        Ok(self.adata.inner()?.layers()?.clone().into())
     }
 
     fn set_x(&self, data: Option<PyArrayData>) -> Result<()> {
