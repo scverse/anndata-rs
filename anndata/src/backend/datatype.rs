@@ -150,7 +150,7 @@ pub trait BackendData:
     /// Convert to opaque representation.
     fn as_dyn(&self) -> DynScalar;
 
-    #[deprecated]
+    #[deprecated(since = "0.7.0", note = "use `as_dyn` instead")]
     #[allow(clippy::wrong_self_convention)]
     fn into_dyn(&self) -> DynScalar {
         self.as_dyn()
